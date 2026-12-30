@@ -200,6 +200,12 @@ Settings:
     )
 
     parser.add_argument(
+        '--discard-pending',
+        action='store_true',
+        help='Soniox only: give up an unfinished remote transcription of this file and submit it again (billed again)'
+    )
+
+    parser.add_argument(
         '--parallel', '-p',
         type=int,
         metavar='N',
@@ -422,7 +428,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 return False
 
             from src.core.speech.transcribers.modern import ModernTranscriber
-            refresh_kwargs=({'refresh':args.force,'translation_target':translate_to}
+            refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending}
                             if isinstance(transcriber,ModernTranscriber) else {})
             try:
                 # YouTube Transcript API uses URL directly, not audio file

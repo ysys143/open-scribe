@@ -72,6 +72,7 @@ def _units(items):
         if not blocks or blocks[-1][1] or blocks[-1][2]!=same:blocks.append(([],[],same))
         blocks[-1][0].append(item)
     units=[];spoken=[]  # runs that can have a translation, oldest first
+    labelled=any(item['speaker'] is not None for item in items if item['status']!='translation')
     for source,translation,same in blocks:
         runs=[{'speaker':run[0]['speaker'],'tokens':run,'translation':'','same':same} for run in _speaker_runs(source)]
         first=len(spoken)
@@ -83,7 +84,7 @@ def _units(items):
             speaker=run[0]['speaker'];text=''.join(t['text'] for t in run)
             match=next((i for i in range(cursor-1,first-1,-1) if spoken[i]['speaker']==speaker),None)
             if match is not None:cursor=match
-            elif speaker is not None:
+            elif speaker is not None or not labelled:
                 # Out of order within this chunk, or the tail of an earlier chunk's translation.
                 match=next((i for i in range(len(spoken)-1,-1,-1) if spoken[i]['speaker']==speaker),None)
             # Where one side carries no label, only the chunk's single speaker can be meant.

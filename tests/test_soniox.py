@@ -1,4 +1,4 @@
-import contextlib,io,json,tempfile,unittest
+import contextlib,io,json,os,re,tempfile,time,unittest
 from pathlib import Path
 from unittest.mock import patch
 import httpx
@@ -18,25 +18,26 @@ TRANSCRIPT={'id':'t1','text':'안녕하세요. 네 반갑습니다.','tokens':[
 
 class Server:
     def __init__(self,statuses=('completed',),create=201):
-        self.calls=[];self.statuses=list(statuses);self.create=create;self.bodies=[]
+        self.calls=[];self.statuses=list(statuses);self.create=create;self.bodies=[];self.listed=[];self.made=0
     def __call__(self,request):
         call=request.method+' '+request.url.path.removeprefix('/v1')
         self.calls.append(call)
         assert request.headers['authorization']=='Bearer fixture'
         if call=='POST /files':return httpx.Response(201,json={'id':'f1'})
         if call=='POST /transcriptions':
-            self.bodies.append(json.loads(request.content))
-            return httpx.Response(self.create,json={'id':'t1'})
-        if call=='GET /transcriptions/t1':
+            self.bodies.append(json.loads(request.content));self.made+=1
+            return httpx.Response(self.create,json={'id':f't{self.made}'})  # ids are never reused
+        if call=='GET /transcriptions':return httpx.Response(200,json={'transcriptions':self.listed,'next_page_cursor':None})
+        if re.fullmatch(r'GET /transcriptions/t\d+',call):
             status=self.statuses.pop(0)
             if isinstance(status,int):return httpx.Response(status)
             return httpx.Response(200,json={'status':status,'error_type':'x','error_message':'bad audio'})
-        if call=='GET /transcriptions/t1/transcript':return httpx.Response(200,json=TRANSCRIPT)
+        if call.endswith('/transcript'):return httpx.Response(200,json=TRANSCRIPT)
         return httpx.Response(204)
 
 
 class SonioxTests(unittest.TestCase):
-    def run_request(self,server,directory,options=None,diarize=True,refresh=False,duration=60):
+    def run_request(self,server,directory,options=None,diarize=True,refresh=False,duration=60,**extra):
         source=Path(directory)/'input.m4a';source.write_bytes(b'fixture')
         config=type('Config',(),{'TRANSCRIPT_PATH':Path(directory)/'out'})
         real=httpx.Client
@@ -45,7 +46,7 @@ class SonioxTests(unittest.TestCase):
              patch.object(soniox.time,'sleep'),\
              patch('src.core.speech.audio.get_audio_duration',return_value=duration),\
              contextlib.redirect_stdout(io.StringIO()):
-            return single_request(config,source,MODEL,options or {},'soniox',diarize,True,refresh)
+            return single_request(config,source,MODEL,options or {},'soniox',diarize,True,refresh,**extra)
 
     def test_speaker_turns_keep_subword_spacing(self):
         server=Server(['queued','processing','completed'])
@@ -197,6 +198,35 @@ class RemoteCleanupTests(unittest.TestCase):
                 self.assertFalse(any(c.startswith('DELETE') for c in server.calls))
                 self.assertIn('화자 1',self.run_request(handler,d))
                 self.assertEqual(server.calls.count('POST /transcriptions'),1)
+
+    def test_create_with_no_answer_adopts_the_job_soniox_made(self):
+        server=Server()
+        def lost():raise httpx.ReadError('lost')
+        handler=intercept(server,lambda m,p:m=='POST' and p.endswith('/transcriptions'),lost)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(handler,d)
+            self.assertFalse(any(c.startswith('DELETE') for c in server.calls))
+            server.listed=[{'id':'other','file_id':'f0'},{'id':'t1','file_id':'f1'}]
+            self.run_request(handler,d)
+        self.assertEqual((server.calls.count('POST /files'),server.calls.count('POST /transcriptions')),(1,0))
+
+    def test_newer_looking_old_result_does_not_drop_an_unfinished_job(self):
+        server=Server(['completed',503,503,503,'completed'])
+        with tempfile.TemporaryDirectory() as d:
+            self.run_request(server,d)
+            with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(server,d,refresh=True)
+            cached=next((Path(d)/'out/.asr-cache').glob('*/0.json'))
+            os.utime(cached,ns=(time.time_ns()+10**12,)*2)  # a clock step or a copy that did not keep times
+            self.run_request(server,d,refresh=True)
+        self.assertEqual(server.calls.count('POST /transcriptions'),2)
+
+    def test_discard_pending_starts_over(self):
+        server=Server([503,503,503,'completed'])
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(server,d)
+            self.run_request(server,d,discard_pending=True)
+        self.assertIn('DELETE /files/f1',server.calls)
+        self.assertEqual(server.calls.count('POST /transcriptions'),2)
 
     def test_token_without_text_is_skipped(self):
         server=Server()

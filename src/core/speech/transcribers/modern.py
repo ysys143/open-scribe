@@ -34,7 +34,8 @@ class ModernTranscriber(BaseTranscriber):
         if target and self.selected.startswith('soniox/'):opts['translation_target']=target.lower()
         spec,chosen,enabled=policy(self.selected,opts,settings.get('provider','auto'))
         if spec.diarization=='supported':
-            return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False))
+            return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
+                                  discard_pending=kwargs.get('discard_pending',False))
         provider,selected=route(self.selected)
         if chosen!='auto':
             provider=chosen

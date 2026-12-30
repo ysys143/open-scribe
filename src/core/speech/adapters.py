@@ -127,7 +127,7 @@ def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
     return result
 
 
-def single_request(config,source,model,options,provider,enabled,timestamps,refresh=False):
+def single_request(config,source,model,options,provider,enabled,timestamps,refresh=False,discard_pending=False):
     from src.core.speech.audio import get_audio_duration
     from src.core.speech.checkpoint import Checkpoint
     import time,threading
@@ -142,6 +142,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'})
     if provider=='soniox':
         adapter=SonioxAdapter(cache.root/'pending.json');adapter.tidy(cache.root/'0.json')
+        if discard_pending:adapter.abandon()
     else:adapter=adapter_for(provider)
     print('Single request; transcript streaming disabled. ASR progress: '+str(cache.root),flush=True)
     if cache.has(0) and not refresh:raw=cache.read(0)
