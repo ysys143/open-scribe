@@ -203,7 +203,8 @@ Settings:
     parser.add_argument(
         '--discard-pending',
         action='store_true',
-        help='Soniox only: give up an unfinished remote transcription of this file and submit it again (billed again)'
+        help='Soniox, Gemini: give up unfinished work on this file and submit it again (billed again). '
+             'For the Gemini Live engines this discards the parts already finished and paid for'
     )
 
     parser.add_argument(

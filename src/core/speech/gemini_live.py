@@ -19,6 +19,7 @@ import wave
 
 from src.core.speech.audio import format_timestamp
 from src.core.speech.checkpoint import ASRResponseError,write_json
+from src.core.speech.sentences import CLOSERS,TERMINATORS
 from src.core.speech.gemini import GeminiAdapter,api_key,options_for,redact
 
 WS_URL='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
@@ -63,6 +64,24 @@ def target_code(value):
     return '-'.join([head.lower()]+[p.title() if len(p)==4 else p.upper() for p in rest])
 
 
+def _ends(text):
+    return text.rstrip().rstrip(CLOSERS)[-1:] in tuple(TERMINATORS)
+
+
+def translation_missing(events,target):
+    """Signs that speech in another language was left without its translation.
+
+    The service pairs nothing, so this cannot see every loss: a translation that stops at the end
+    of one of its own sentences after all the speech had arrived looks complete.
+    """
+    def primary(code):return str(code or '').split('-')[0].lower()
+    inputs=[i for i,e in enumerate(events) if e['type']=='input' and primary(e.get('language'))!=primary(target)]
+    if not inputs:return False
+    outputs=[i for i,e in enumerate(events) if e['type']=='output']
+    if not outputs or inputs[-1]>outputs[-1]:return True
+    return _ends(events[inputs[-1]]['text']) and not _ends(events[outputs[-1]]['text'])
+
+
 def setup_message(model,options):
     name='models/'+model.split('/',1)[1]
     hints={'languageCodes':[options['language'].lower()]} if options.get('language') else {}
@@ -92,7 +111,8 @@ class Session:
         self.model=model;self.options=options;self.stream=stream
         self.start=start;self.end=end;self.position=start;self.audio_out=audio_out
         self.events=[];self.interim='';self.usage=None;self.last=0.0;self.shown=''
-        self.go_away=False;self.voice=None;self.silence=bytearray()
+        self.go_away=False;self.voices=[];self.silence=bytearray()
+        self.issues=[]
 
     def _stamp(self,value):
         try:return round(self.start/32+float(str(value).removesuffix('s'))*1000)
@@ -107,12 +127,15 @@ class Session:
             print('[live] server is closing the connection; continuing on a new one',flush=True)
         # Finals carry no offsets; the voice activity signal says where the utterance began.
         voice=message.get('voiceActivity') or {}
-        if voice.get('type')=='ACTIVITY_START' and self.voice is None:self.voice=self._stamp(voice.get('audioOffset'))
+        if voice.get('type')=='ACTIVITY_START':
+            self.voices.append({'start':self._stamp(voice.get('audioOffset')),'spoken':False})
         if message.get('usageMetadata'):self.usage=message['usageMetadata']
         content=message.get('serverContent') or {}
         interim=(content.get('interimInputTranscription') or {}).get('text')
         if interim:
             self.interim=interim;self.last=time.monotonic()
+            # Words are being heard for the latest activity: unlike noise, it will get a final.
+            if self.voices:self.voices[-1]['spoken']=True
             if sys.stdout.isatty():print('\r\033[K  '+interim[-70:],end='',flush=True)
         for field,kind in (('inputTranscription','input'),('outputTranscription','output')):
             value=content.get(field)
@@ -122,12 +145,16 @@ class Session:
             if not value.get('text'):continue
             event={'type':kind,'text':value['text'],'start_ms':self._stamp(value.get('startOffset')),
                    'end_ms':self._stamp(value.get('endOffset'))}
-            if event['start_ms'] is None and kind=='input' and self.voice is not None:
-                event.update(start_ms=self.voice,end_ms=self.voice)
+            if kind=='input':
+                event['language']=value.get('languageCode')
+                if self.voices:
+                    # The oldest activity with words; the next one may have begun before this final.
+                    index=next((i for i,v in enumerate(self.voices) if v['spoken']),len(self.voices)-1)
+                    began=self.voices[index]['start'];del self.voices[:index+1]
+                    if event['start_ms'] is None and began is not None:event.update(start_ms=began,end_ms=began)
             # With no server time at all, the audio position on arrival is the closest known one.
             if event['start_ms'] is None:
                 event.update(start_ms=self.position//32,end_ms=self.position//32,approximate=True)
-            if kind=='input':self.voice=None
             self.events.append(event)
             self._show(kind,value['text'])
         for part in (content.get('modelTurn') or {}).get('parts') or []:
@@ -183,18 +210,25 @@ class Session:
                 self.last=time.monotonic();limit=self.last+DRAIN_SECONDS
                 while True:
                     wait=min(self.last+QUIET_SECONDS,limit)-time.monotonic()
-                    if wait<=0:break
+                    if wait<=0:
+                        if self.last+QUIET_SECONDS>limit:self.issues.append('drain_timeout')
+                        break
                     try:self.handle(socket.recv(timeout=wait))
                     except TimeoutError:pass
             except ConnectionClosed as error:
                 frame=error.rcvd
-                if not (ended and frame and frame.code==1000):
+                if ended and frame and frame.code==1000:pass
+                # Everything was sent and words came back: paying for it again would not be better.
+                elif self.position>=self.end and self.events:self.issues.append('connection_closed_early')
+                else:
                     raise ASRResponseError(
                         f'Gemini Live connection lost ({_closed(error)}) after sending {format_timestamp((self.position-self.start)/32000)} '
                         f'of the part starting at {format_timestamp(self.start/32000)}; not retried. It may have been billed. '
                         'Run the same command again to continue from that part') from None
+        if self.model==TRANSLATE_MODEL and translation_missing(self.events,self.options['translation_target']):
+            self.issues.append('translation_missing')
         return {'start':self.start,'end':self.position,'events':self.events,'usage':self.usage,
-                'unfinalized':self.interim}
+                'unfinalized':self.interim,'issues':self.issues}
 
 
 def tokens_of(raw):
@@ -224,11 +258,11 @@ class GeminiLiveAdapter(GeminiAdapter):
         self.folder=Path(root)/'segments' if root else None
         self.translated=None
 
-    def issues(self,raw):
-        return [{'code':'unfinalized_speech','start':piece['start']/32000,'end':piece['end']/32000}
-                for piece in raw.get('pieces',[]) if piece.get('unfinalized')]
+    def _undeleted(self):
+        return self.folder.parent.parent/'gemini-undeleted' if self.folder else None
 
     def tidy(self,result):
+        self._retry_deletions()
         # Only pieces that are already inside the stored transcript go; a stopped --force run keeps its own.
         try:stored=json.loads(result.read_text(encoding='utf-8'))['pieces']==self._pieces()
         except (OSError,ValueError,KeyError,TypeError):stored=False
@@ -275,6 +309,9 @@ class GeminiLiveAdapter(GeminiAdapter):
                     if piece['unfinalized']:
                         print(f'[warn] the server did not finalize the last words before {format_timestamp(position/32000)}; '
                               'they are not in the transcript',flush=True)
+                    for code in piece['issues']:
+                        print(f'[warn] {code} in the part ending at {format_timestamp(position/32000)}; '
+                              'the transcript is marked partial',flush=True)
             if keep_audio:self.translated=self._save_audio(folder)
         return {'model':model,'pieces':pieces}
 

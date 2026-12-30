@@ -5,6 +5,7 @@ and /docs/background-execution.
 """
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -29,6 +30,9 @@ DIARIZE_MAX_SECONDS=15*60
 MAX_BYTES=2*1024**3
 POLL_SECONDS=3
 READ_BACKOFF=(2,5)
+FILE_LIFETIME=48*3600          # the Files API removes an upload by itself after this
+JOB_HINT=('If Google made the job, it and its result are kept there (55 days on the paid tier, 1 on the free tier) '
+          'and the API cannot list it: find and delete it at https://aistudio.google.com/logs')
 MIME={'.wav':'audio/wav','.mp3':'audio/mp3','.aif':'audio/aiff','.aiff':'audio/aiff','.aac':'audio/aac',
       '.ogg':'audio/ogg','.flac':'audio/flac','.m4a':'audio/m4a','.opus':'audio/opus','.webm':'audio/webm'}
 
@@ -74,6 +78,9 @@ def prepare(model,options,diarize,duration,root):
         from src.core.speech.gemini_live import GeminiLiveAdapter,TRANSLATE_MODEL
         if model==TRANSLATE_MODEL and not options.get('translation_target'):
             raise ASRResponseError(model+' needs a target language: --translate-to LANG or stages.asr.options.translation_target')
+        speed=options_for(options).get('send_speed',1.0)
+        if isinstance(speed,bool) or not isinstance(speed,(int,float)) or not math.isfinite(speed) or speed<=0:
+            raise ASRResponseError('stages.asr.options.provider_options.gemini.send_speed must be a positive number')
         return GeminiLiveAdapter(Path(root))
     if duration>MAX_SECONDS:raise ASRResponseError('Input exceeds the gemini-transcribe-1 8 hour limit; not split')
     if diarize and duration>DIARIZE_MAX_SECONDS:
@@ -116,6 +123,13 @@ def _tokens(steps):
                 except UnicodeDecodeError:pass
             else:
                 pieces=[(' ' if i else '')+str(w.get('text') or '') for i,w in enumerate(words)]
+            # The text is the record: where the words do not spell it, keep it whole and say so.
+            if text.strip() and ''.join(''.join(pieces).split())!=''.join(text.split()):
+                speakers={w.get('speaker') for w in words}
+                tokens.append({'text':(' ' if tokens else '')+text,'speaker':speakers.pop() if len(speakers)==1 else None,
+                               'start_ms':_milliseconds(words[0].get('start_offset')) if words else None,
+                               'end_ms':_milliseconds(words[-1].get('end_offset')) if words else None,'mismatch':True})
+                continue
             if pieces and tokens and not pieces[0][:1].isspace():pieces[0]=' '+pieces[0]
             for word,piece in zip(words,pieces):
                 tokens.append({'text':piece,'speaker':word.get('speaker'),
@@ -142,8 +156,15 @@ class GeminiAdapter(SpeechAdapter):
         return SonioxAdapter().normalize({'tokens':tokens,'text':source,'verbatim_spacing':True})
 
     def issues(self,raw):
-        status=raw.get('status') if isinstance(raw,dict) else None
-        return [{'code':'incomplete_response','status':status}] if status in ('incomplete','requires_continuation') else []
+        if not isinstance(raw,dict):return []
+        status=raw.get('status')
+        found=[{'code':'incomplete_response','status':status}] if status in ('incomplete','requires_continuation') else []
+        if isinstance(raw.get('steps'),list) and any(t.get('mismatch') for t in _tokens(raw['steps'])[0]):
+            found.append({'code':'word_annotations_mismatch'})
+        for piece in raw.get('pieces') or []:
+            codes=(['unfinalized_speech'] if piece.get('unfinalized') else [])+piece.get('issues',[])
+            found+=[{'code':code,'start':piece['start']/32000,'end':piece['end']/32000} for code in codes]
+        return found
 
     def _client(self,timeout):
         api_key()
@@ -187,8 +208,7 @@ class GeminiAdapter(SpeechAdapter):
             if not remote.get(key):continue
             try:
                 status=client.delete(f'{BASE_URL}/{prefix}{remote[key]}',headers=self._headers()).status_code
-                # The Files API answers 403 for a file that no longer exists or never did.
-                failed=status>=400 and status!=404 and not (key=='file' and status==403)
+                failed=status>=400 and status!=404    # 403 is a missing permission: the data may still be there
             except httpx.HTTPError:failed=True
             if failed:left[key]=remote[key]
         return left
@@ -202,7 +222,8 @@ class GeminiAdapter(SpeechAdapter):
         if not left:return
         folder=self._undeleted()
         if folder:
-            write_json(folder/(hashlib.sha256(json.dumps(left,sort_keys=True).encode()).hexdigest()+'.json'),left)
+            write_json(folder/(hashlib.sha256(json.dumps(left,sort_keys=True).encode()).hexdigest()+'.json'),
+                       {**left,'since':time.time()})
         ids=', '.join(f'{key} {value}' for key,value in left.items())
         print(f'[warn] gemini did not delete {ids}; it is tried again on the next Gemini run',flush=True)
 
@@ -216,23 +237,28 @@ class GeminiAdapter(SpeechAdapter):
     def _forget(self):
         if self.state:self.state.unlink(missing_ok=True)
 
+    def _retry_deletions(self):
+        folder=self._undeleted()
+        waiting=sorted(folder.glob('*.json')) if folder and folder.is_dir() else []
+        if not waiting or not credential('gemini'):return
+        with self._client(30) as client:
+            for path in waiting:
+                try:record=json.loads(path.read_text(encoding='utf-8'));since=record.get('since') or time.time()
+                except (OSError,ValueError,AttributeError):continue
+                left=self._delete(client,record)
+                if time.time()-since>FILE_LIFETIME:left.pop('file',None)
+                if left:write_json(path,{**left,'since':since})
+                else:path.unlink(missing_ok=True)
+
     def tidy(self,result):
         """Retry failed deletions, and remove the remote copy of a job whose result is already in `result`."""
         pending=self._pending();job=pending.get('interaction_id')
         try:stored=bool(job) and json.loads(result.read_text(encoding='utf-8')).get('id')==job
         except (OSError,ValueError,AttributeError):stored=False
-        folder=self._undeleted()
-        waiting=sorted(folder.glob('*.json')) if folder and folder.is_dir() else []
-        if not (stored or waiting) or not credential('gemini'):return
+        self._retry_deletions()
+        if not stored or not credential('gemini'):return
         with self._client(30) as client:
-            for path in waiting:
-                try:remote=json.loads(path.read_text(encoding='utf-8'))
-                except (OSError,ValueError):continue
-                left=self._delete(client,remote)
-                if left:write_json(path,left)
-                else:path.unlink(missing_ok=True)
-            if stored:
-                self._discard(client,pending);self._forget()
+            self._discard(client,pending);self._forget()
 
     def abandon(self):
         """Give up an unfinished job so the next request starts over (and is billed again)."""
@@ -262,6 +288,11 @@ class GeminiAdapter(SpeechAdapter):
                 {'x-goog-api-key':api_key(),'X-Goog-Upload-Protocol':'resumable','X-Goog-Upload-Command':'start',
                  'X-Goog-Upload-Header-Content-Length':str(size),'X-Goog-Upload-Header-Content-Type':mime},
                 json_body={'file':{'name':name,'display_name':'open-scribe'}})
+        except UncertainOutcome:
+            self._discard(client,{'file':name});self._forget();raise
+        except ASRResponseError:
+            self._forget();raise      # refused: no file was made
+        try:
             url=start.headers.get('x-goog-upload-url')
             if not url:raise UncertainOutcome('Gemini upload returned no upload URL')
             def body():
@@ -280,7 +311,11 @@ class GeminiAdapter(SpeechAdapter):
             while info.get('state')=='PROCESSING':
                 if time.monotonic()-started>300:raise ASRResponseError('Gemini file still processing after 300s')
                 time.sleep(POLL_SECONDS)
-                info=self._get(client,f'{BASE_URL}/{name}').json()
+                response=self._get(client,f'{BASE_URL}/{name}')
+                if response.status_code>=400:
+                    raise ASRResponseError(f'Gemini file check HTTP {response.status_code}{_reason(response)}')
+                try:info=response.json();info['uri']
+                except (ValueError,KeyError,TypeError):raise ASRResponseError('Gemini returned an unreadable file state') from None
             if info.get('state')=='FAILED':raise ASRResponseError('Gemini could not process the uploaded file')
         except ASRResponseError:
             # No inference was requested yet: remove what may be there and start over next time.
@@ -313,7 +348,7 @@ class GeminiAdapter(SpeechAdapter):
         except UncertainOutcome as error:
             # The job cannot be looked up, so nothing is left to resume: remove the recording, keep the marker.
             self._discard(client,remote);self._remember({'creating':True})
-            raise ASRResponseError(f'{error}. It may have been billed; --discard-pending sends it again') from None
+            raise ASRResponseError(f'{error}. It may have been billed; --discard-pending sends it again. {JOB_HINT}') from None
         except ASRResponseError:
             self._discard(client,remote);self._forget();raise
         self._remember(remote)
@@ -328,7 +363,7 @@ class GeminiAdapter(SpeechAdapter):
             elif pending.get('creating'):
                 if pending.get('file'):self._discard(client,pending);self._remember({'creating':True})
                 raise ASRResponseError('An earlier Gemini request for this file has an unknown outcome and may have been billed; '
-                                       'not sent again. Use --discard-pending to send it again')
+                                       'not sent again. Use --discard-pending to send it again. '+JOB_HINT)
             else:
                 if pending.get('file'):self._discard(client,pending);self._forget()
                 remote=self._create(client,path,model,options,diarize)
@@ -345,12 +380,13 @@ class GeminiAdapter(SpeechAdapter):
                 try:job=redact(response.json());status=job['status']
                 except (ValueError,KeyError,TypeError):raise ASRResponseError('Gemini returned an unreadable status; run again to resume') from None
                 if status in ('completed','incomplete','requires_continuation'):break
-                if status!='in_progress':
+                # Only a known failure removes the paid job; anything else is waited for and kept.
+                if status in ('failed','cancelled'):
                     self._discard(client,remote);self._forget()
                     raise ASRResponseError(f'Gemini transcription {status}: {job.get("error")}')
                 elapsed=int(time.monotonic()-started)
                 if elapsed>=timeout:
-                    raise ASRResponseError(f'Gemini still in progress after {timeout}s; run the same command again to resume')
+                    raise ASRResponseError(f'Gemini still {status} after {timeout}s; run the same command again to resume')
                 if reported is None or elapsed-reported>=15:
                     reported=elapsed;print(f'Gemini {status}: {elapsed}s',flush=True)
                 time.sleep(POLL_SECONDS)

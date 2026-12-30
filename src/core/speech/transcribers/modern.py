@@ -31,6 +31,8 @@ class ModernTranscriber(BaseTranscriber):
         # Only Soniox and Gemini live translate translate; leaving the key out elsewhere keeps existing cache identities.
         default=opts.pop('translation_target',None)
         target=kwargs.get('translation_target') or default
+        if target and self.selected.startswith('soniox/') and len(target)!=2:
+            raise ValueError('stages.asr.options.translation_target: invalid setting (Soniox takes a two-letter code)')
         if target and self.selected.startswith(('soniox/','google/gemini-4-live-translate')):opts['translation_target']=target.lower()
         spec,chosen,enabled=policy(self.selected,opts,settings.get('provider','auto'))
         if spec.diarization=='supported' or chosen=='gemini':

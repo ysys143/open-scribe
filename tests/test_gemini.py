@@ -1,6 +1,6 @@
 """Gemini file and Live engines against local HTTP and WebSocket mocks. No network."""
 from array import array
-import base64,contextlib,io,json,tempfile,threading,time,unittest,wave
+import base64,contextlib,io,json,re,sqlite3,tempfile,threading,time,unittest,wave
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -30,7 +30,7 @@ STEPS=[{'type':'model_output','content':[{'type':'text','text':TEXT,'annotations
 class Api:
     """Files and Interactions endpoints. `answers` overrides one call: status code, or 'drop'."""
     def __init__(self):
-        self.key='fixture';self.message='refused by the mock';self.extra={};self.calls=[];self.bodies=[];self.statuses=[];self.answers={};self.files=set();self.jobs=set();self.uploads=[]
+        self.processing=False;self.key='fixture';self.message='refused by the mock';self.extra={};self.calls=[];self.bodies=[];self.statuses=[];self.answers={};self.files=set();self.jobs=set();self.uploads=[]
         api=self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
@@ -51,6 +51,9 @@ class Api:
                 assert name=='upload-bytes' or key==api.key,name
                 forced=api.answers.get(name)
                 forced=forced.pop(0) if forced else None
+                if self.command=='GET' and path.startswith('/v1beta/files/'):
+                    forced=api.answers.get('file-state',[None]).pop(0) if api.answers.get('file-state') else None
+                    if not forced:return self.answer(200,{'name':path.removeprefix('/v1beta/'),'uri':api.url+path,'state':'ACTIVE'})
                 if name=='create':api.bodies.append(json.loads(data))
                 if forced=='drop':
                     if name=='create':api.jobs.add('lost')
@@ -61,7 +64,7 @@ class Api:
                     return self.answer(200,{},[('x-goog-upload-url',f'{api.url}/session/{file.split("/")[1]}')])
                 if name=='upload-bytes':
                     api.uploads.append(data);file='files/'+path.split('/')[-1]
-                    return self.answer(200,{'file':{'name':file,'uri':api.url+'/v1beta/'+file,'mimeType':'audio/wav','state':'ACTIVE'}})
+                    return self.answer(200,{'file':{'name':file,'uri':api.url+'/v1beta/'+file,'mimeType':'audio/wav','state':'PROCESSING' if api.processing else 'ACTIVE'}})
                 if name=='create':
                     job=f'job{len(api.bodies)}';api.jobs.add(job)
                     return self.answer(200,{'id':job,'status':'in_progress'})
@@ -86,6 +89,7 @@ class Live:
     def __init__(self,translate=False):
         self.translate=translate;self.setups=[];self.audio=[];self.keys=[];self.go_away_at=None;self.drop_at=None
         self.refuse_setup=False;self.reason='bad setup';self.key='fixture';self.unfinished=False;self.endless_silence=False;self.lag=0
+        self.close_after_end=None;self.noise_after_end=False;self.no_setup=False;self.spoken='en';self.clipped=None;self.translates_up_to=10**9
         self.server=serve(self.handle,'127.0.0.1',0)
         self.url=f'ws://127.0.0.1:{self.server.socket.getsockname()[1]}'
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
@@ -94,6 +98,7 @@ class Live:
         self.keys.append(socket.request.headers.get('x-goog-api-key'))
         self.setups.append(json.loads(socket.recv())['setup'])
         if self.refuse_setup:socket.close(1007,self.reason);return
+        if self.no_setup:time.sleep(3);return
         socket.send(json.dumps({'setupComplete':{}}).encode())   # the real service sends binary frames
         received=bytearray();number=len(self.audio);self.audio.append(received);blocks=0;waiting=[]
         def content(value):socket.send(json.dumps({'serverContent':value}).encode())
@@ -102,14 +107,17 @@ class Live:
             said=f'w{array("h",block[:2])[0]}.'
             socket.send(json.dumps({'voiceActivity':{'type':'ACTIVITY_START','audioOffset':f'{(blocks-1)/10}s'}}).encode())
             content({'interimInputTranscription':{'text':'INTERIM '+said}})
-            content({'inputTranscription':{'text':said if not self.translate else ' '+said}})
+            content({'inputTranscription':{'text':said if not self.translate else ' '+said,'languageCode':self.spoken}})
             if self.translate:
-                waiting.append((blocks+self.lag,' 번'+said[1:]))
+                if array('h',block[:2])[0]<=self.translates_up_to:waiting.append((blocks+self.lag,' 번'+said[1:]))
                 content({'modelTurn':{'parts':[{'inlineData':{'mimeType':'audio/pcm;rate=24000',
                                                              'data':base64.b64encode(b'\1\0'*4).decode()}}]}})
         def translate_due():
             # A translation comes out only once this much further audio has arrived.
-            while waiting and waiting[0][0]<=blocks:content({'outputTranscription':{'text':waiting.pop(0)[1]}})
+            while waiting and waiting[0][0]<=blocks:
+                text=waiting.pop(0)[1]
+                if self.clipped and text==f' 번{self.clipped}.':text=f' 번{self.clipped}'
+                content({'outputTranscription':{'text':text}})
         try:
             for message in socket:
                 realtime=json.loads(message)['realtimeInput']
@@ -119,6 +127,10 @@ class Live:
                     for _ in range(100 if self.endless_silence else 0):
                         content({'modelTurn':{'parts':[{'inlineData':{'data':base64.b64encode(bytes(8)).decode()}}]}})
                         time.sleep(0.1)
+                    for _ in range(100 if self.noise_after_end else 0):
+                        content({'modelTurn':{'parts':[{'inlineData':{'data':base64.b64encode(b'\1\0'*4).decode()}}]}})
+                        time.sleep(0.05)
+                    if self.close_after_end:socket.close(self.close_after_end,'gone');return
                     continue
                 block=base64.b64decode(realtime['audio']['data']);received+=block;blocks+=1
                 assert realtime['audio']['mimeType']=='audio/pcm;rate=16000'
@@ -158,7 +170,7 @@ class Case(unittest.TestCase):
         options=dict(options or {})
         if model!=FILE:options.setdefault('provider_options',{'gemini':{'send_speed':20}})
         enabled=policy(model,{'diarize':diarize})[2]
-        patches=[patch.object(gemini,'credential',return_value=getattr(server,'key','fixture')),patch.object(gemini.time,'sleep'),
+        patches=[patch.object(gemini,'credential',return_value=getattr(server,'key','fixture')),patch.object(gemini,'POLL_SECONDS',0.01),patch.object(gemini,'READ_BACKOFF',(0,0)),
                  patch.object(gemini_live,'QUIET_SECONDS',0.3),contextlib.redirect_stdout(self.output)]
         if isinstance(server,Api):
             patches+=[patch.object(gemini,'BASE_URL',server.url+'/v1beta'),
@@ -357,6 +369,13 @@ class LiveTests(Case):
         self.assertEqual((live.setups[0]['inputAudioTranscription'],live.setups[0]['outputAudioTranscription']),({},{}))
         self.assertEqual(self.leftovers('*/translated.wav'),[])
 
+    def test_asking_for_the_audio_later_streams_again(self):
+        live=self.mock(Live(translate=True));speech(self.source,4)
+        for save in (False,True):
+            self.run_request(TRANSLATE,live,{'translation_target':'en',
+                'provider_options':{'gemini':{'send_speed':20,'save_translated_audio':save}}})
+        self.assertEqual((len(live.audio),len(self.leftovers('*/translated.wav'))),(2,1))
+
     def test_translated_audio_is_saved_on_request(self):
         live=self.mock(Live(translate=True))
         self.run_request(TRANSLATE,live,{'translation_target':'en',
@@ -437,9 +456,212 @@ class SecretTests(Case):
         self.raised(LIVE,live)
 
 
+def arrows(result):
+    return [int(n) for line in str(result).split('\n') if '→' in line for n in re.findall(r'번(\d+)',line)]
+
+
+class ReviewLiveTests(Case):
+    def setUp(self):
+        super().setUp();speech(self.source,4)
+
+    def translate(self,live,target='ko',**gemini_options):
+        return self.run_request(TRANSLATE,live,{'translation_target':target,
+            'provider_options':{'gemini':{'send_speed':20,**gemini_options}}})
+
+    def codes(self,result):return [i['code'] for i in result.asr_issues]
+
+    def test_missing_translation_is_an_issue(self):
+        for last in (0,2):         # nothing translated; the translator stops halfway
+            with self.subTest(last=last):
+                self.setUp();live=self.mock(Live(translate=True));live.translates_up_to=last
+                self.assertEqual(self.codes(self.translate(live)),['translation_missing'])
+
+    def test_translation_cut_inside_the_last_sentence_is_an_issue(self):
+        live=self.mock(Live(translate=True));live.clipped=4
+        self.assertEqual(self.codes(self.translate(live)),['translation_missing'])
+
+    def test_speech_already_in_the_target_language_is_not_missing_a_translation(self):
+        live=self.mock(Live(translate=True));live.lag=1000;live.spoken='en-US'
+        self.assertEqual(self.codes(self.translate(live,'en')),[])
+
+    def test_a_stream_still_talking_at_the_drain_cap_is_an_issue(self):
+        live=self.mock(Live(translate=True));live.noise_after_end=True
+        started=time.monotonic()
+        with patch.object(gemini_live,'DRAIN_SECONDS',1):result=self.translate(live)
+        self.assertLess(time.monotonic()-started,4)
+        self.assertEqual(self.codes(result),['drain_timeout'])
+
+    def test_close_after_all_audio_keeps_the_text_and_is_not_paid_again(self):
+        live=self.mock(Live());live.close_after_end=1011
+        result=self.run_request(LIVE,live)
+        self.assertIn('w4.',result);self.assertEqual(self.codes(result),['connection_closed_early'])
+        self.run_request(LIVE,live);self.assertEqual(len(live.audio),1)
+
+    def test_setup_that_never_completes_times_out(self):
+        live=self.mock(Live());live.no_setup=True
+        started=time.monotonic()
+        with patch.object(gemini_live,'SETUP_TIMEOUT',0.5),self.assertRaisesRegex(ASRResponseError,'setup failed'):
+            self.run_request(LIVE,live)
+        self.assertLess(time.monotonic()-started,2)   # before the mock gives up and closes
+
+    def test_send_speed_is_checked_before_connecting(self):
+        live=self.mock(Live())
+        for speed in (0,-1,'2',None,True,float('nan'),float('inf')):
+            with self.subTest(speed=speed),self.assertRaisesRegex(ASRResponseError,'send_speed'):
+                self.run_request(LIVE,live,{'provider_options':{'gemini':{'send_speed':speed}}})
+        self.assertEqual(live.setups,[])
+
+    def times(self,*messages):
+        session=gemini_live.Session(LIVE,{},io.BytesIO(),0,32000*300)
+        with contextlib.redirect_stdout(io.StringIO()):
+            for kind,value in messages:
+                if kind=='start':body={'voiceActivity':{'type':'ACTIVITY_START','audioOffset':f'{value}s'}}
+                elif kind=='end':body={'voiceActivity':{'type':'ACTIVITY_END','audioOffset':f'{value}s'}}
+                elif kind=='interim':body={'serverContent':{'interimInputTranscription':{'text':value}}}
+                else:body={'serverContent':{'inputTranscription':{'text':value}}}
+                session.handle(json.dumps(body))
+        return {e['text']:e['start_ms'] for e in session.events}
+
+    def test_next_utterance_starting_before_the_previous_final(self):
+        self.assertEqual(self.times(('start',5),('interim','a'),('start',20),('final','a.'),('interim','b'),('final','b.')),
+                         {'a.':5000,'b.':20000})
+
+    def test_noise_without_a_final_does_not_lend_its_time(self):
+        self.assertEqual(self.times(('start',30),('end',31),('start',200),('interim','a'),('final','a.')),{'a.':200000})
+
+    def test_live_run_retries_a_deletion_left_by_a_file_run(self):
+        api=self.mock(Api());api.answers['DELETE /v1beta/interactions/job1']=[500]
+        self.run_request(FILE,api);self.assertEqual(api.jobs,{'job1'})
+        live=self.mock(Live())
+        with patch.object(gemini,'BASE_URL',api.url+'/v1beta'):self.run_request(LIVE,live)
+        self.assertEqual(api.jobs,set())
+
+
+class ReviewFileTests(Case):
+    def steps(self,*contents):
+        return {'steps':[{'type':'model_output','content':[{'type':'text',**c} for c in contents]}]}
+
+    def read(self,raw):
+        adapter=gemini.GeminiAdapter()
+        return assemble([(0,raw)],FILE,adapter,True,True),adapter.issues(raw)
+
+    def test_text_without_word_annotations_is_kept_and_reported(self):
+        raw=self.steps(STEPS[0]['content'][0],{'text':'덧붙인 문장입니다.'})
+        result,issues=self.read(raw)
+        self.assertIn('덧붙인 문장입니다.',result);self.assertIn('반갑습니다',result)
+        self.assertEqual([i['code'] for i in issues],['word_annotations_mismatch'])
+
+    def test_words_that_do_not_spell_the_text_do_not_replace_it(self):
+        for ranges in (True,False):
+            with self.subTest(ranges=ranges):
+                annotation={'type':'word_info','text':'안녕','speaker':'spk:0','start_offset':'0s','end_offset':'1s'}
+                if ranges:annotation.update(start_index=0,end_index=999)
+                result,issues=self.read(self.steps({'text':'안녕 그리고 잘 가.','annotations':[annotation]}))
+                self.assertIn('안녕 그리고 잘 가.',result);self.assertEqual(len(issues),1)
+
+    def test_matching_annotations_raise_no_issue(self):
+        self.assertEqual(self.read({'steps':STEPS})[1],[])
+
+    def test_refused_file_state_deletes_the_file(self):
+        api=self.mock(Api());api.processing=True;api.answers['file-state']=[403]
+        with self.assertRaisesRegex(ASRResponseError,'HTTP 403'):self.run_request(FILE,api)
+        self.assertEqual(api.files,set())
+
+    def test_refused_upload_start_leaves_nothing_to_delete(self):
+        api=self.mock(Api());api.answers['upload-start']=[400]
+        with self.assertRaisesRegex(ASRResponseError,'HTTP 400'):self.run_request(FILE,api)
+        self.assertFalse(any(c.startswith('DELETE') for c in api.calls))
+
+    def test_forbidden_deletion_is_remembered_until_the_file_has_expired(self):
+        api=self.mock(Api())
+        with patch.object(gemini.uuid,'uuid4',return_value=type('U',(),{'hex':'a'*32})):
+            api.answers['DELETE /v1beta/files/scribe-'+'a'*24]=[403,403]
+            self.run_request(FILE,api)
+        records=self.leftovers('gemini-undeleted/*.json')
+        self.assertEqual(len(records),1)
+        self.run_request(FILE,api);self.assertEqual(len(self.leftovers('gemini-undeleted/*.json')),1)
+        record=json.loads(records[0].read_text());record['since']-=49*3600;records[0].write_text(json.dumps(record))
+        api.answers['DELETE /v1beta/files/scribe-'+'a'*24]=[403]
+        self.run_request(FILE,api);self.assertEqual(self.leftovers('gemini-undeleted/*.json'),[])
+
+    def test_unknown_status_keeps_the_job(self):
+        api=self.mock(Api());api.statuses=['queued','completed']
+        self.run_request(FILE,api)
+        self.assertEqual(api.calls.count('create'),1)
+        self.setUp();api=self.mock(Api());api.statuses=['requires_action']*100000
+        with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(FILE,api,{'request_timeout_seconds':1})
+        self.assertFalse(any(c.startswith('DELETE') for c in api.calls))
+        self.assertEqual(len(self.leftovers('*/pending.json')),1)
+
+    def test_polling_stops_at_the_request_timeout(self):
+        api=self.mock(Api());api.statuses=['in_progress']*100000
+        started=time.monotonic()
+        with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(FILE,api,{'request_timeout_seconds':1})
+        self.assertLess(time.monotonic()-started,5)
+
+    def test_interaction_that_disappeared_starts_over(self):
+        api=self.mock(Api());api.answers['poll']=[404]
+        with self.assertRaisesRegex(ASRResponseError,'no longer exists'):self.run_request(FILE,api)
+        self.assertEqual((api.files,self.leftovers('*/pending.json')),(set(),[]))
+        self.run_request(FILE,api);self.assertEqual(api.calls.count('create'),2)
+
+    def test_stored_result_of_an_earlier_job_does_not_drop_the_pending_one(self):
+        api=self.mock(Api());self.run_request(FILE,api)
+        api.answers['poll']=[503,503,503]
+        with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(FILE,api,refresh=True)
+        self.run_request(FILE,api,refresh=True)
+        self.assertEqual(api.calls.count('create'),2)
+
+    def test_request_timeout_is_not_part_of_the_cache_identity(self):
+        api=self.mock(Api());self.run_request(FILE,api,{'request_timeout_seconds':100})
+        self.run_request(FILE,api,{'request_timeout_seconds':200})
+        self.assertEqual(api.calls.count('create'),1)
+
+    def test_unknown_outcome_tells_where_the_job_can_be_found(self):
+        api=self.mock(Api());api.answers['create']=['drop']
+        for _ in range(2):
+            with self.assertRaisesRegex(ASRResponseError,'aistudio.google.com/logs'):self.run_request(FILE,api)
+
+
+class ReviewSettingsTests(unittest.TestCase):
+    def test_longer_language_codes_are_for_gemini_only(self):
+        from src.core.config.document import validate
+        def settings(model):return {'stages':{'asr':{'model':model,'options':{'translation_target':'zh-Hans'}}}}
+        validate(settings(TRANSLATE),Path('settings.json'))
+        with self.assertRaisesRegex(ValueError,'translation_target'):validate(settings('soniox/stt-async-v6'),Path('settings.json'))
+
+    def test_soniox_chosen_on_the_command_line_refuses_a_longer_code_from_settings(self):
+        from src.core.speech.transcribers import modern
+        with patch.object(modern,'stage',return_value={'options':{'translation_target':'zh-Hans'},'provider':'auto'}),\
+             patch.object(modern,'get_audio_duration',return_value=10),\
+             patch.object(modern.ModernTranscriber,'validate_audio_file',return_value=True),\
+             patch('src.core.speech.adapters.single_request') as sent:
+            with self.assertRaisesRegex(ValueError,'translation_target'):
+                modern.ModernTranscriber(type('Config',(),{}),'soniox/stt-async-v6').transcribe('input.m4a')
+        sent.assert_not_called()
+
+    def test_websockets_floor_has_sync_keepalive(self):
+        self.assertIn('websockets>=15',(Path(__file__).resolve().parents[1]/'requirements.txt').read_text())
+
+    def test_discard_pending_help_covers_gemini(self):
+        from src.core.presentation.cli import create_argument_parser
+        action=next(a for a in create_argument_parser()._actions if '--discard-pending' in a.option_strings)
+        for word in ('Gemini','Live'):self.assertIn(word,action.help)
+
+
 class CliTests(unittest.TestCase):
     """`scr FILE --engine MODEL` from the argument parser to the saved transcript."""
-    def run_cli(self,model,*extra):
+    def repaired(self):
+        from src.core.speech import repair
+        config,folder=self.config,self.config.TRANSCRIPT_PATH
+        config.COPY_TO_DOWNLOADS=False
+        with sqlite3.connect(config.DB_PATH) as db:db.execute('UPDATE transcription_jobs SET summary_completed=1')
+        with patch.object(repair,'Config',config),contextlib.redirect_stdout(io.StringIO()):self.assertEqual(repair.main(['1']),0)
+        record=json.loads(next(folder.glob('*_job1_diarized_asr_status.json')).read_text(encoding='utf-8'))
+        with sqlite3.connect(config.DB_PATH) as db:status=db.execute('SELECT status FROM transcription_jobs').fetchone()[0]
+        return [i['code'] for i in record['issues']],status
+
+    def run_cli(self,model,*extra,prepare=None,on_api=False):
         from src.core.config.settings import Config
         from src.core.presentation.cli import create_argument_parser,process_single_video
         from src.core.providers import models
@@ -450,15 +672,28 @@ class CliTests(unittest.TestCase):
             'AUDIO_PATH':folder/'audio','VIDEO_PATH':folder/'video','TEMP_PATH':folder/'tmp'})()
         config.TRANSCRIPT_PATH.mkdir()
         api=Api();live=Live(translate=model==TRANSLATE);self.addCleanup(api.close);self.addCleanup(live.close)
+        if prepare:prepare(api if on_api else live)
+        self.config=config
         args=create_argument_parser().parse_args([str(audio),'--engine',model,'--no-summary','--no-translate','--no-downloads',*extra])
         settings={'stages':{'asr':{'provider':'auto','options':{'provider_options':{'gemini':{'send_speed':20}}}}}}
         with patch.object(models,'settings',return_value=settings),patch.object(modern,'credential',return_value='fixture'),\
-             patch.object(gemini,'credential',return_value='fixture'),patch.object(gemini.time,'sleep'),\
+             patch.object(gemini,'credential',return_value='fixture'),patch.object(gemini,'POLL_SECONDS',0.01),\
              patch.object(gemini,'BASE_URL',api.url+'/v1beta'),patch.object(gemini,'UPLOAD_URL',api.url+'/upload/v1beta/files'),\
              patch.object(gemini_live,'WS_URL',live.url),patch.object(gemini_live,'QUIET_SECONDS',0.3),\
              patch('src.core.presentation.cli.notion.is_configured',return_value=False),contextlib.redirect_stdout(io.StringIO()):
-            self.assertTrue(process_single_video(args.input,args,config))
+            # A prepared fault leaves a partial result, which the CLI reports as not successful.
+            self.assertEqual(process_single_video(args.input,args,config),prepare is None)
         return (config.TRANSCRIPT_PATH/'meeting.txt').read_text(encoding='utf-8')
+
+    def test_repair_keeps_a_partial_live_result_partial(self):
+        from src.core.speech import repair
+        def unfinished(live):live.unfinished=True
+        self.run_cli(LIVE,prepare=unfinished)
+        self.assertEqual(self.repaired(),(['unfinalized_speech'],'partial'))
+
+    def test_repair_keeps_an_incomplete_file_result_partial(self):
+        self.run_cli(FILE,prepare=lambda api:api.statuses.append('incomplete'),on_api=True)
+        self.assertEqual(self.repaired(),(['incomplete_response'],'partial'))
 
     def test_file_model(self):
         self.assertIn('화자 2: 네, 반갑습니다.',self.run_cli(FILE,'--timestamp'))
