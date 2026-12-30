@@ -236,7 +236,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         try:raw=adapter.request(source,model,options,enabled)
         finally:done.set();thread.join()
         # Noted before it is stored, so no moment has the response on disk and the saved transcript unmarked.
-        if on_response and provider in ('gemini','local'):on_response(cache.root/'0.json',raw)
+        if on_response and provider in ('gemini','local','daglo'):on_response(cache.root/'0.json',raw)
         cache.write(0,raw)
         # Speakers found for an earlier response do not belong to this one.
         if provider in ('gemini','local','daglo'):

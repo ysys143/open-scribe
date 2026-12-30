@@ -328,14 +328,14 @@ class CliTests(Case):
             'AUDIO_PATH':folder/'audio','VIDEO_PATH':folder/'video','TEMP_PATH':folder/'tmp','COPY_TO_DOWNLOADS':False})()
         config.TRANSCRIPT_PATH.mkdir()
         text=config.TRANSCRIPT_PATH/'meeting.txt'
-        def run(*extra,settings=None):
+        def run(*extra,settings=None,stop=None):
             args=create_argument_parser().parse_args([str(self.source),'--engine',MODEL,'--no-summary','--no-translate','--no-downloads',*extra])
             start=len(self.output.getvalue())
             with self.mocked(),patch.object(models,'settings',return_value={'stages':{'asr':{'provider':'auto','options':settings or {}}}}),\
                  patch.object(modern,'credential',return_value=TOKEN),\
                  patch('src.core.presentation.cli.notion.is_configured',return_value=False),\
                  patch('src.core.speech.local.diarization.check_diarization',side_effect=lambda options:{}),\
-                 patch('src.core.speech.local.diarization.diarize',return_value=LocalSpeakerTests.FOUND):
+                 patch('src.core.speech.local.diarization.diarize',return_value=LocalSpeakerTests.FOUND,side_effect=stop):
                 self.assertTrue(process_single_video(args.input,args,config))
             return self.output.getvalue()[start:]
         def replay():
@@ -367,6 +367,14 @@ class CliTests(Case):
         self.assertIn('화자',text.read_text(encoding='utf-8'))
         self.assertIn('chunk0/2',replay()[0])
         self.assertEqual(count(),5)
+
+    def test_a_forced_run_stopped_in_the_local_speaker_step_is_not_buried(self):
+        run,_,text=self.cli();local={'provider_options':{'daglo':{'diarizer':'local'}}}
+        run(settings=local)
+        self.api.words=[{**word,'word':word['word'].replace('안녕','새안녕')} for word in WORDS]
+        with self.assertRaises(KeyboardInterrupt):run('--force',settings=local,stop=KeyboardInterrupt())
+        run(settings=local)
+        self.assertIn('새안녕',text.read_text(encoding='utf-8'));self.assertEqual(len(self.api.uploads),2)
 
     def test_repair_replays_local_speakers_and_none_when_they_were_off(self):
         run,replay,_=self.cli()
