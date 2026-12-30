@@ -50,7 +50,7 @@ def _clean(tokens):
         if not text or CONTROL_TOKEN.match(text):continue
         status=token.get('translation_status')
         who=token.get('speaker')
-        who=None if who is None else str(who)
+        who=None if who is None or who=='' else str(who)
         if status!='translation':
             # Spacing and unattributed tokens belong to whoever was speaking.
             if who is None or not text.strip():who=speaker
@@ -73,15 +73,18 @@ def _units(items):
     units=[]
     for source,translation,same in blocks:
         runs=[{'speaker':run[0]['speaker'],'tokens':run,'translation':'','same':same} for run in _speaker_runs(source)]
-        cursor=0
+        cursor=0;orphaned=''
         for run in _speaker_runs(translation):
-            speaker=run[0]['speaker']
+            speaker=run[0]['speaker'];text=''.join(t['text'] for t in run)
             match=next((i for i in range(cursor,len(runs)) if runs[i]['speaker']==speaker),None)
-            if match is None:
-                match=max((i for i,r in enumerate(runs) if r['speaker']==speaker),default=len(runs)-1)
-            else:cursor=match+1
-            runs[match]['translation']+=''.join(t['text'] for t in run)
+            if match is not None:cursor=match+1
+            else:match=max((i for i,r in enumerate(runs) if r['speaker']==speaker),default=None)
+            if len(runs)==1:match=0
+            # With several speakers, a translation nobody matches is not guessed onto one of them.
+            if match is None:orphaned+=text
+            else:runs[match]['translation']+=text
         units.extend(runs)
+        if orphaned:units.append({'speaker':None,'tokens':[],'translation':orphaned,'same':False,'orphan':True})
     return units
 
 
@@ -124,6 +127,11 @@ def sentences(tokens):
         open_={}
 
     for unit in units:
+        if unit.get('orphan'):
+            close()
+            previous=done[-1] if done else {'start':None,'end':None}
+            done.append({'speaker':None,'start':previous['start'],'end':previous['end'],'src':'','tgt':unit['translation'].strip()})
+            continue
         if open_ and open_['speaker']!=unit['speaker']:close()
         if unit['translation']:
             # A translated chunk cannot be cut: its translation is not aligned word by word.
@@ -165,7 +173,8 @@ def turns(items):
 
 def paragraphs(items):
     """[{start, speaker, label, parts: [(inserted_speaker_or_None, sentence)]}]"""
-    def short(turn):return len(re.sub(r'\s','',''.join(s['src'] for s in turn)))<=INTERJECTION_MAX_CHARS
+    def short(turn):
+        return turn[0]['speaker'] is not None and len(re.sub(r'\s','',''.join(s['src'] for s in turn)))<=INTERJECTION_MAX_CHARS
     grouped=turns(items);result=[];current={};index=0
 
     def start(sentence,label):
@@ -226,12 +235,15 @@ def render(layout,name,stamp=None):
 
     for number,paragraph in enumerate(layout):
         if number:write('\n')
+        source=[s['src'] for _,s in paragraph['parts'] if s['src']]
+        if not source:
+            write(TRANSLATION_PREFIX);line(paragraph,'tgt')
+            continue
         if stamp and paragraph['start'] is not None:write(f'[{stamp(paragraph["start"])}] ')
         label=name(paragraph['speaker']) if paragraph['label'] else None
         if label is not None:
             write(label,paragraph['speaker']);write(': ')
         line(paragraph,'src')
-        source=[s['src'] for _,s in paragraph['parts']]
         translated=[s['tgt'] for _,s in paragraph['parts'] if s['tgt']]
         if translated and join(translated)!=join(source):
             write('\n'+TRANSLATION_PREFIX)
