@@ -156,7 +156,7 @@ def hosted_options(options):
 
 
 def single_request(config,source,model,options,provider,enabled,timestamps,refresh=False,discard_pending=False,
-                   cached_only=False):
+                   cached_only=False,on_response=None):
     import json
     from src.core.speech.audio import get_audio_duration
     from src.core.speech.checkpoint import Checkpoint
@@ -218,6 +218,8 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         try:raw=adapter.request(source,model,options,enabled)
         finally:done.set();thread.join()
         cache.write(0,raw)
+        # Before anything else can be interrupted: the caller notes that its saved transcript is now behind.
+        if on_response and provider in ('gemini','local'):on_response()
         # Speakers found for an earlier response do not belong to this one.
         if provider in ('gemini','local'):
             from src.core.speech import gemini

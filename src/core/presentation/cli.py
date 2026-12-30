@@ -53,13 +53,21 @@ def saved_translation_target(job):
     except (OSError,ValueError):return None
 
 
-def mark_speakers_pending(job):
-    """The saved transcript predates a paid response whose speaker step failed: the next run must do that step."""
+def mark_speakers_pending(job,local_language=False,language=None):
+    """A newer response is stored than the saved transcript was made from: the next run must build on it.
+
+    Written as soon as the response is, so that an interrupted or killed run leaves it behind.
+    """
     path=Path(job['transcript_path'])
     status=path.with_name(path.stem+'_asr_status.json')
     try:record=json.loads(status.read_text(encoding='utf-8'))
     except (OSError,ValueError):record={}
-    write_json(status,{**record,'speakers':'pending'})
+    record['speakers']='pending'
+    # An on-device result is found again under the language it was made with.
+    if local_language:
+        record.pop('language',None)
+        if language:record['language']=language
+    write_json(status,record)
 
 
 def back_up(paths):
@@ -538,6 +546,10 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending,
                              'language':getattr(args,'language',None)}
                             if isinstance(transcriber,ModernTranscriber) else {})
+            local_engine=args.engine.startswith('local/')
+            if (refresh_kwargs and (local_engine or args.engine==gemini.FILE_MODEL) and existing_job
+                    and existing_job.get('transcription_completed') and existing_job.get('transcript_path')):
+                refresh_kwargs['on_response']=lambda:mark_speakers_pending(existing_job,local_engine,language)
             if respeaker:
                 refresh_kwargs['cached_only']=True
                 # The saved result is found under the language it was made with, also one given only on the command line.
@@ -567,10 +579,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             except gemini.NeedsPayment as error:
                 print(f'[INFO] {error}')
                 return existing_job['status'] == 'completed'
-            except Exception as error:
-                if (isinstance(error,gemini.SpeakerStepError) and args.force and existing_job
-                        and existing_job.get('transcription_completed') and existing_job.get('transcript_path')):
-                    mark_speakers_pending(existing_job)
+            except Exception:
                 db.update_job_status(job_id,'failed')
                 raise
             asr_issues=getattr(transcription,'asr_issues',[])
