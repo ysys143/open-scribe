@@ -31,8 +31,10 @@ OUTPUT_RATE=24000
 CHUNK=3200              # 100 ms of 16 kHz 16-bit mono
 CUT_SEARCH_SECONDS=20
 GO_AWAY_SECONDS=5
+# The translation trails the speech and stops with the input, so silence follows each part.
+TRAILING_SECONDS=6
 SETUP_TIMEOUT=30
-QUIET_SECONDS=5         # silence from the server that ends a stream
+QUIET_SECONDS=5         # this long without words or audible audio ends a stream
 DRAIN_SECONDS=120
 NO_SPACE_ENDS=('。','？','！')
 
@@ -90,7 +92,7 @@ class Session:
         self.model=model;self.options=options;self.stream=stream
         self.start=start;self.end=end;self.position=start;self.audio_out=audio_out
         self.events=[];self.interim='';self.usage=None;self.last=0.0;self.shown=''
-        self.go_away=False
+        self.go_away=False;self.voice=None;self.silence=bytearray()
 
     def _stamp(self,value):
         try:return round(self.start/32+float(str(value).removesuffix('s'))*1000)
@@ -103,6 +105,9 @@ class Session:
             low=self.position;high=min(self.end,low+GO_AWAY_SECONDS*RATE*2)
             here=self.stream.tell();self.end=quiet_cut(self.stream,low,high) if high>low else low;self.stream.seek(here)
             print('[live] server is closing the connection; continuing on a new one',flush=True)
+        # Finals carry no offsets; the voice activity signal says where the utterance began.
+        voice=message.get('voiceActivity') or {}
+        if voice.get('type')=='ACTIVITY_START' and self.voice is None:self.voice=self._stamp(voice.get('audioOffset'))
         if message.get('usageMetadata'):self.usage=message['usageMetadata']
         content=message.get('serverContent') or {}
         interim=(content.get('interimInputTranscription') or {}).get('text')
@@ -117,16 +122,26 @@ class Session:
             if not value.get('text'):continue
             event={'type':kind,'text':value['text'],'start_ms':self._stamp(value.get('startOffset')),
                    'end_ms':self._stamp(value.get('endOffset'))}
-            # Without server offsets the audio position on arrival is the closest known time.
+            if event['start_ms'] is None and kind=='input' and self.voice is not None:
+                event.update(start_ms=self.voice,end_ms=self.voice)
+            # With no server time at all, the audio position on arrival is the closest known one.
             if event['start_ms'] is None:
                 event.update(start_ms=self.position//32,end_ms=self.position//32,approximate=True)
+            if kind=='input':self.voice=None
             self.events.append(event)
             self._show(kind,value['text'])
         for part in (content.get('modelTurn') or {}).get('parts') or []:
             data=(part.get('inlineData') or {}).get('data')
-            if data:
-                self.last=time.monotonic()
-                if self.audio_out:self.audio_out.write(base64.b64decode(data))
+            if not data:continue
+            data=base64.b64decode(data)
+            # The translator keeps sending digital silence after the speech has ended: it neither
+            # holds the stream open nor ends up at the end of the saved audio.
+            if not any(data):
+                if self.audio_out:self.silence+=data
+                continue
+            self.last=time.monotonic()
+            if self.audio_out:
+                self.audio_out.write(self.silence+data);self.silence.clear()
 
     def _show(self,kind,text):
         if sys.stdout.isatty():print('\r\033[K',end='')
@@ -150,16 +165,20 @@ class Session:
             try:
                 interval=CHUNK/(RATE*2)/float(options_for(self.options).get('send_speed',1.0))
                 due=time.monotonic();self.stream.seek(self.start)
+                def send(block,due):
+                    socket.send(json.dumps({'realtimeInput':{'audio':{
+                        'data':base64.b64encode(block).decode('ascii'),'mimeType':f'audio/pcm;rate={RATE}'}}}))
+                    while True:
+                        try:self.handle(socket.recv(timeout=max(0,due-time.monotonic())))
+                        except TimeoutError:return
+                        if time.monotonic()>=due:return
                 while self.position<self.end:
                     block=self.stream.read(min(CHUNK,self.end-self.position))
                     if not block:break
-                    socket.send(json.dumps({'realtimeInput':{'audio':{
-                        'data':base64.b64encode(block).decode('ascii'),'mimeType':f'audio/pcm;rate={RATE}'}}}))
                     self.position+=len(block);due+=interval
-                    while True:
-                        try:self.handle(socket.recv(timeout=max(0,due-time.monotonic())))
-                        except TimeoutError:break
-                        if time.monotonic()>=due:break
+                    send(block,due)
+                for _ in range(int(TRAILING_SECONDS*RATE*2/CHUNK) if self.model==TRANSLATE_MODEL else 0):
+                    due+=interval;send(bytes(CHUNK),due)
                 socket.send(json.dumps({'realtimeInput':{'audioStreamEnd':True}}));ended=True
                 self.last=time.monotonic();limit=self.last+DRAIN_SECONDS
                 while True:

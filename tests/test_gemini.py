@@ -1,6 +1,6 @@
 """Gemini file and Live engines against local HTTP and WebSocket mocks. No network."""
 from array import array
-import base64,contextlib,io,json,tempfile,threading,unittest,wave
+import base64,contextlib,io,json,tempfile,threading,time,unittest,wave
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -85,7 +85,7 @@ class Live:
     """Records the audio of every connection and names what each 100 ms block said."""
     def __init__(self,translate=False):
         self.translate=translate;self.setups=[];self.audio=[];self.keys=[];self.go_away_at=None;self.drop_at=None
-        self.refuse_setup=False;self.unfinished=False
+        self.refuse_setup=False;self.unfinished=False;self.endless_silence=False;self.lag=0
         self.server=serve(self.handle,'127.0.0.1',0)
         self.url=f'ws://127.0.0.1:{self.server.socket.getsockname()[1]}'
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
@@ -95,27 +95,36 @@ class Live:
         self.setups.append(json.loads(socket.recv())['setup'])
         if self.refuse_setup:socket.close(1007,'bad setup');return
         socket.send(json.dumps({'setupComplete':{}}).encode())   # the real service sends binary frames
-        received=bytearray();number=len(self.audio);self.audio.append(received);blocks=0
+        received=bytearray();number=len(self.audio);self.audio.append(received);blocks=0;waiting=[]
         def content(value):socket.send(json.dumps({'serverContent':value}).encode())
         def say(block):
             # Each 100 ms block of the fixture carries its own number as its amplitude.
             said=f'w{array("h",block[:2])[0]}.'
+            socket.send(json.dumps({'voiceActivity':{'type':'ACTIVITY_START','audioOffset':f'{(blocks-1)/10}s'}}).encode())
             content({'interimInputTranscription':{'text':'INTERIM '+said}})
             content({'inputTranscription':{'text':said if not self.translate else ' '+said}})
             if self.translate:
-                content({'outputTranscription':{'text':' 번'+said[1:]}})
+                waiting.append((blocks+self.lag,' 번'+said[1:]))
                 content({'modelTurn':{'parts':[{'inlineData':{'mimeType':'audio/pcm;rate=24000',
                                                              'data':base64.b64encode(b'\1\0'*4).decode()}}]}})
+        def translate_due():
+            # A translation comes out only once this much further audio has arrived.
+            while waiting and waiting[0][0]<=blocks:content({'outputTranscription':{'text':waiting.pop(0)[1]}})
         try:
             for message in socket:
                 realtime=json.loads(message)['realtimeInput']
                 if realtime.get('audioStreamEnd'):
                     if self.unfinished:content({'interimInputTranscription':{'text':'never finalized'}})
+                    # What the real translator does after the speech: silence for as long as we listen.
+                    for _ in range(100 if self.endless_silence else 0):
+                        content({'modelTurn':{'parts':[{'inlineData':{'data':base64.b64encode(bytes(8)).decode()}}]}})
+                        time.sleep(0.1)
                     continue
                 block=base64.b64decode(realtime['audio']['data']);received+=block;blocks+=1
                 assert realtime['audio']['mimeType']=='audio/pcm;rate=16000'
                 if self.drop_at==(number,blocks):socket.close(1011,'internal');return
                 if array('h',block[:2])[0]:say(block)
+                translate_due()
                 if self.go_away_at==(number,blocks):socket.send(json.dumps({'goAway':{'timeLeft':'50s'}}).encode())
         except Exception as error:
             if 'ConnectionClosed' not in type(error).__name__:raise
@@ -288,6 +297,13 @@ class LiveTests(Case):
         self.assertEqual(set(live.keys),{'fixture'})
         self.assertEqual(self.leftovers('*/segments'),[])
 
+    def test_paragraphs_are_timed_by_voice_activity_within_the_file(self):
+        speech(self.source,45,quiet=(19,20,39,40));live=self.mock(Live())
+        with patch.dict(gemini_live.PIECE_SECONDS,{LIVE:2}):self.run_request(LIVE,live)
+        raw=json.loads(self.leftovers('*/0.json')[0].read_text(encoding='utf-8'))
+        times={e['text']:e['start_ms'] for p in raw['pieces'] for e in p['events']}
+        self.assertEqual((times['w1.'],times['w21.'],times['w45.']),(0,2000,4400))   # offsets restart per connection
+
     def test_go_away_moves_to_a_new_connection_without_repeating_audio(self):
         speech(self.source,45);live=self.mock(Live());live.go_away_at=(0,5)
         with patch.dict(gemini_live.PIECE_SECONDS,{LIVE:60}),patch.object(gemini_live,'GO_AWAY_SECONDS',1):
@@ -341,6 +357,22 @@ class LiveTests(Case):
             'provider_options':{'gemini':{'send_speed':20,'save_translated_audio':True}}})
         with wave.open(str(self.leftovers('*/translated.wav')[0]),'rb') as stream:
             self.assertEqual((stream.getframerate(),stream.getnframes()),(24000,4*len(self.heard())))
+
+    def test_translation_that_trails_the_speech_is_complete_in_every_part(self):
+        speech(self.source,45,quiet=(19,20,39,40));live=self.mock(Live(translate=True));live.lag=30
+        with patch.dict(gemini_live.PIECE_SECONDS,{TRANSLATE:2}):
+            result=self.run_request(TRANSLATE,live,{'translation_target':'ko','provider_options':{'gemini':{'send_speed':20}}})
+        import re
+        translated=[int(n) for line in result.split('\n') if '→' in line for n in re.findall(r'번(\d+)\.',line)]
+        self.assertEqual((len(live.audio),translated),(3,self.heard()))
+
+    def test_endless_silent_audio_neither_holds_the_stream_nor_is_saved(self):
+        speech(self.source,4);live=self.mock(Live(translate=True));live.endless_silence=True
+        started=time.monotonic()
+        self.run_request(TRANSLATE,live,{'translation_target':'en',
+            'provider_options':{'gemini':{'send_speed':20,'save_translated_audio':True}}})
+        self.assertLess(time.monotonic()-started,6)
+        with wave.open(str(self.leftovers('*/translated.wav')[0]),'rb') as stream:self.assertEqual(stream.getnframes(),16)
 
     def test_translation_needs_a_target(self):
         live=self.mock(Live(translate=True))
