@@ -21,7 +21,7 @@ def of(kind):return {name:case for name,case in CASES.items() if case['kind']==k
 
 class ContractTests(unittest.TestCase):
     def test_case_count(self):
-        self.assertEqual({k:len(of(k)) for k in ('common','stream','layout')},{'common':32,'stream':2,'layout':5})
+        self.assertEqual({k:len(of(k)) for k in ('common','stream','layout')},{'common':33,'stream':2,'layout':5})
 
     def test_rule_values_match(self):
         sentence,layout=CONTRACT['sentence'],CONTRACT['layout']
