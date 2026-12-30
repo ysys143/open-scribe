@@ -88,7 +88,9 @@ def friendly_speakers(value):
     if not context:return value
     context=copy.deepcopy(context)
     identities=list(dict.fromkeys(t['speaker'] for t in context['turns'] if t.get('speaker')))
-    names={identity:f'화자 {i+1}' for i,identity in enumerate(identities)}
+    # A speaker "?" is words nobody could be named for, not one more person.
+    names={identity:f'화자 {i+1}' for i,identity in enumerate(i for i in identities if not i.endswith('/?'))}
+    names.update({identity:'화자 ?' for identity in identities if identity.endswith('/?')})
     parts=[];cursor=0;length=0;spans=[]
     for span in context['spans']:
         start,end,label=span['start'],span['end'],span['label']

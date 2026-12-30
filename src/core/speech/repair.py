@@ -41,7 +41,14 @@ def main(argv):
     expected=status.get('total_chunks',len(raws))
     if [n for n,_ in raws]!=list(range(expected)):raise ValueError('Incomplete cache; no inference started')
     contract=meta['contract'];adapter=adapter_for(contract['provider'])
-    text=assemble(raws,row['engine'],adapter,True,True,contract.get('chunk_seconds',30))
+    # Gemini: speakers only where the run had them, from the service or from the saved local diarization.
+    speakers=True
+    if contract['provider']=='gemini':
+        from src.core.speech.gemini import replayed
+        raws,speakers=replayed(contract,raws,cache)
+    text=assemble(raws,row['engine'],adapter,True,speakers,contract.get('chunk_seconds',30))
+    # What the adapter found wrong with a response is still wrong when it is replayed.
+    for _,raw in raws:text.asr_issues+=getattr(adapter,'issues',lambda raw:[])(raw)
     base=Config.TRANSCRIPT_PATH/f'{sanitize_filename(row["title"])}_job{args.job}_diarized';target=Path(str(base)+'.txt')
     target.parent.mkdir(parents=True,exist_ok=True);target.write_text(str(text),encoding='utf-8');save_context(str(base)+'_diarization.json',text)
     record={'text_sha256':digest(text),'issues':text.asr_issues,'cache_path':str(cache),'summary_regenerated':False}

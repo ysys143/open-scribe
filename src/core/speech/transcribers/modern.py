@@ -32,16 +32,18 @@ class ModernTranscriber(BaseTranscriber):
         if not math.isfinite(duration) or duration<=0:raise ValueError('audio duration is unavailable')
         from src.core.speech.adapters import policy,single_request,OpenRouterSTTAdapter
         settings=stage('asr');opts=dict(settings.get('options',{}))
-        # Only Soniox translates; leaving the key out elsewhere keeps existing cache identities.
+        # Only Soniox and Gemini live translate translate; leaving the key out elsewhere keeps existing cache identities.
         default=opts.pop('translation_target',None)
         target=kwargs.get('translation_target') or default
-        if target and self.selected.startswith('soniox/'):opts['translation_target']=target.lower()
+        if target and self.selected.startswith('soniox/') and len(target)!=2:
+            raise ValueError('stages.asr.options.translation_target: invalid setting (Soniox takes a two-letter code)')
+        if target and self.selected.startswith(('soniox/','google/gemini-4-live-translate')):opts['translation_target']=target.lower()
         if kwargs.get('language'):opts['language']=kwargs['language']
-        # A provider chosen in settings for a hosted model must not block an engine chosen with --engine.
+        # A provider chosen in settings for another model must not block an engine chosen with --engine.
         preferred=settings.get('provider','auto')
-        if self.selected.startswith('local/') or preferred=='local':preferred='auto'
+        if self.selected.startswith(('local/','google/')) or preferred in ('local','gemini'):preferred='auto'
         spec,chosen,enabled=policy(self.selected,opts,preferred)
-        if spec.diarization=='supported':
+        if spec.diarization=='supported' or chosen=='gemini':
             return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
                                   discard_pending=kwargs.get('discard_pending',False))
         provider,selected=route(self.selected)
