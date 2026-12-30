@@ -10,9 +10,9 @@ import numpy as np
 import torch
 from pyannote.audio import Pipeline
 
-def _pure():
+def _batches():
     """The sibling module, without putting this directory (which has a pyannote.py) on the import path."""
-    spec = importlib.util.spec_from_file_location('_pure', Path(__file__).with_name('_pure.py'))
+    spec = importlib.util.spec_from_file_location('_batches', Path(__file__).with_name('_batches.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -38,7 +38,7 @@ pipeline.to(torch.device(request['device']))
 free = torch.mps.empty_cache if request['device'] == 'mps' else lambda: None
 for stage, key in (('get_segmentations', 'segmentation_batch_size'), ('get_embeddings', 'embedding_batch_size')):
     fixed = key in (request.get('fixed_batches') or [])
-    setattr(pipeline, stage, _pure().smaller_batches(getattr(pipeline, stage), pipeline, key, fixed, free))
+    setattr(pipeline, stage, _batches().smaller_batches(getattr(pipeline, stage), pipeline, key, fixed, free))
 hints = {key: request[key] for key in ('num_speakers', 'min_speakers', 'max_speakers') if request.get(key)}
 output = pipeline({'waveform': torch.from_numpy(samples)[None], 'sample_rate': rate}, **hints)
 

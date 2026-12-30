@@ -83,6 +83,7 @@ def worker_sources(name):
     else:
         script = ENGINES['local/' + name].worker
     files = [script, '_pure.py'] + (['../chunks.py'] if script == 'cohere.py' else [])
+    files += ['_batches.py'] if script == 'pyannote.py' else []
     return ''.join((HERE / 'workers' / file).read_text(encoding='utf-8') for file in files)
 
 

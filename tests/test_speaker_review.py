@@ -160,4 +160,11 @@ runtime.run_worker("diarize",[sys.executable,sys.argv[2]],{"audio":"x"},60)'''
         finally:os.kill(worker,signal.SIGKILL)
         with patch.object(guard,'LOCK_WAIT_SECONDS',5),guard.one_at_a_time(runtime.root()) as held:self.assertTrue(held)
 
+
+class FingerprintTests(unittest.TestCase):
+    def test_the_batch_code_is_part_of_the_diarizer_key_only(self):
+        self.assertIn('smaller_batches',runtime.worker_sources(runtime.DIARIZE))
+        for name in ('whisper-large-v3-turbo','tinyasr','apple-speech','cohere-transcribe-2','cohere-transcribe-2-nano'):
+            self.assertNotIn('smaller_batches',runtime.worker_sources(name),name)
+
 if __name__=='__main__':unittest.main()

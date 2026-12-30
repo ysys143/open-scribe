@@ -5,7 +5,7 @@ from unittest.mock import MagicMock,patch
 
 from test_local_guard import Case,ECHO
 from src.core.speech.local import diarization,guard,runtime
-from src.core.speech.local.workers import _pure
+from src.core.speech.local.workers import _batches
 
 GB=1e9
 BOTH=('segmentation_batch_size','embedding_batch_size')
@@ -57,7 +57,7 @@ class HalvingTests(unittest.TestCase):
             if len(self.tried)<=fails:raise error
             return file
         def free():self.freed+=1
-        run=_pure.smaller_batches(stage,pipeline,'embedding_batch_size',fixed,free)
+        run=_batches.smaller_batches(stage,pipeline,'embedding_batch_size',fixed,free)
         return run('turns')
 
     def test_the_stage_goes_on_with_half_the_batch(self):
