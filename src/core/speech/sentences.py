@@ -28,7 +28,7 @@ def ends_sentence(word,following=''):
     if re.sub(r'[\W_]','',bare).lower() in ABBREVIATIONS:return False
     closers=f'[{re.escape(CLOSERS)}]*'
     if re.match(rf'(?:[A-Za-z]\.){{2,}}{closers}\Z',bare):return False
-    if re.match(rf'\d{{1,{NUMBER_LIST_MAX_DIGITS}}}\.{closers}\Z',bare):return False
+    if re.match(rf'[0-9]{{1,{NUMBER_LIST_MAX_DIGITS}}}\.{closers}\Z',bare):return False
     if stripped!=word:return True
     # A dot glued to the next letter or digit is inside a word: 100.5, google.com.
     rest=following.lstrip(CLOSERS+TERMINATORS)
@@ -65,25 +65,32 @@ def _units(items):
     blocks=[]
     for item in items:
         if item['status']=='translation':
-            if blocks:blocks[-1][1].append(item)
+            if not blocks:blocks.append(([],[],False))
+            blocks[-1][1].append(item)
             continue
         same=item['status']=='none'
         if not blocks or blocks[-1][1] or blocks[-1][2]!=same:blocks.append(([],[],same))
         blocks[-1][0].append(item)
-    units=[]
+    units=[];spoken=[]  # runs that can have a translation, oldest first
     for source,translation,same in blocks:
         runs=[{'speaker':run[0]['speaker'],'tokens':run,'translation':'','same':same} for run in _speaker_runs(source)]
-        cursor=len(runs);orphaned=''
+        first=len(spoken)
+        if not same:spoken.extend(runs)
+        cursor=len(spoken);pieces={};orphaned=''
         # A translation trails its source, so pair from the end: latest words first.
         for run in reversed(_speaker_runs(translation)):
             speaker=run[0]['speaker'];text=''.join(t['text'] for t in run)
-            match=next((i for i in range(cursor-1,-1,-1) if runs[i]['speaker']==speaker),None)
+            match=next((i for i in range(cursor-1,first-1,-1) if spoken[i]['speaker']==speaker),None)
             if match is not None:cursor=match
-            else:match=max((i for i,r in enumerate(runs) if r['speaker']==speaker),default=None)
-            if len(runs)==1:match=0
-            # With several speakers, a translation nobody matches is not guessed onto one of them.
+            elif speaker is not None:
+                # Out of order within this chunk, or the tail of an earlier chunk's translation.
+                match=next((i for i in range(len(spoken)-1,-1,-1) if spoken[i]['speaker']==speaker),None)
+            # Where one side carries no label, only the chunk's single speaker can be meant.
+            if match is None and len(spoken)-first==1 and (speaker is None or spoken[first]['speaker'] is None):match=first
+            # A translation nobody matches is not guessed onto another speaker.
             if match is None:orphaned=text+orphaned
-            else:runs[match]['translation']=text+runs[match]['translation']
+            else:pieces[match]=text+pieces.get(match,'')
+        for index,text in pieces.items():spoken[index]['translation']+=text
         units.extend(runs)
         if orphaned:units.append({'speaker':None,'tokens':[],'translation':orphaned,'same':False,'orphan':True})
     return units
@@ -218,18 +225,18 @@ def render(layout,name,stamp=None):
             if inserted is not None and groups and groups[-1][0]==inserted:groups[-1][1].append(sentence[field])
             elif inserted is None and groups and groups[-1][0] is None:groups[-1][1].append(sentence[field])
             else:groups.append((inserted,[sentence[field]]))
-        previous=''
+        mark=len(text)
         for inserted,values in groups:
-            if previous and previous.rstrip(CLOSERS)[-1:] not in tuple(NO_SPACE_TERMINATORS):write(' ')
+            written=text[mark:]
+            if written and written.rstrip(CLOSERS)[-1:] not in tuple(NO_SPACE_TERMINATORS):write(' ')
             body=join(values)
-            if inserted is None:
-                write(body);previous=body
+            if inserted is None:write(body)
             else:
                 label=name(inserted)
                 write('(')
                 if label is not None:
                     write(label,inserted);write(': ')
-                write(body+')');previous=body+')'
+                write(body+')')
 
     for number,paragraph in enumerate(layout):
         if number:write('\n')

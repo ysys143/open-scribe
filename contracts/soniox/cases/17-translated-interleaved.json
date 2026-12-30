@@ -14,5 +14,5 @@
     ["1", "Yes.", "네."],
     ["2", "No.", "아니."]
   ],
-  "realtime": null
+  "realtime": "same"
 }
