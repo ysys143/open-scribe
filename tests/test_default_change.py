@@ -1,5 +1,5 @@
 """A recording transcribed under the former default engine, run again after the default changed."""
-import contextlib,io,json,tempfile,unittest
+import contextlib,io,sqlite3,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from src.core.config.document import defaults,validate
@@ -61,6 +61,40 @@ class DefaultChangeTests(unittest.TestCase):
     def test_a_missing_file_or_a_new_recording_uses_the_default(self):
         self.run_cli('--engine',OLD);self.text.unlink();self.run_cli()
         self.assertEqual(self.paid,[OLD,NEW])
+
+    def test_the_former_files_are_kept_when_a_repair_moved_the_job_to_another_file(self):
+        self.run_cli('--engine',OLD);self.text.write_text('edited by hand')
+        moved=self.config.TRANSCRIPT_PATH/'talk_job1_diarized.txt';moved.write_text('repaired')
+        with contextlib.closing(sqlite3.connect(self.config.DB_PATH)) as db,db:
+            db.execute('update transcription_jobs set transcript_path=?',(str(moved),))
+        self.run_cli('--engine',NEW)
+        self.assertEqual(self.kept(),['edited by hand'])
+
+    def test_captions_do_not_stand_in_for_a_transcription(self):
+        self.run_cli('--engine',OLD)
+        with contextlib.closing(sqlite3.connect(self.config.DB_PATH)) as db,db:
+            db.execute("update transcription_jobs set engine='youtube-transcript-api'")
+        self.run_cli();self.assertEqual(self.paid,[OLD,NEW])
+
+    def test_another_recording_of_the_same_name_is_transcribed_and_the_first_text_kept(self):
+        self.run_cli('--engine',OLD);first=self.audio
+        self.audio=first.parent/'other'/'talk.wav';self.audio.parent.mkdir();write_wav(self.audio,1)
+        self.run_cli();self.assertEqual(self.paid,[OLD,NEW]);self.assertIn(OLD,self.kept()[0])
+
+    def test_a_request_already_sent_to_the_default_engine_is_taken_up(self):
+        self.run_cli('--engine',OLD)
+        with patch.object(ModernTranscriber,'transcribe',side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):
+            self.run_cli('--engine',NEW)
+        self.run_cli();self.assertEqual(self.paid,[OLD])
+        with patch.object(cli,'waiting_request',return_value={'transcription_id':'t'}),patch.object(cli,'warn_waiting'):self.run_cli()
+        self.assertEqual(self.paid,[OLD,NEW])
+
+    def test_the_engine_that_wrote_last_is_the_one_used(self):
+        third='nvidia/nemotron-3.5-transcribe'
+        self.run_cli('--engine',OLD);self.run_cli('--engine',third)
+        with contextlib.closing(sqlite3.connect(self.config.DB_PATH)) as db,db:
+            db.execute("update transcription_jobs set updated_at='2030-01-01' where engine=?",(OLD,))
+        self.assertIn('이미 '+OLD,self.run_cli())
 
     def test_settings_that_only_name_the_former_provider_keep_its_model(self):
         for provider in ('openai','openrouter'):

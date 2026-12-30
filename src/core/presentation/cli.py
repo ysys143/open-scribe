@@ -479,13 +479,21 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     others = [job for job in db.other_transcripts(video_id, args.engine) if Path(job.get('transcript_path') or '').is_file()]
     # A changed default must not pay again for a recording that is already transcribed, nor replace its text.
     # The arguments are copied: the next recording of a playlist starts from the default again.
-    if (others and not getattr(args, 'engine_chosen', False) and not args.force and not translate_to
+    # Captions are not a transcription of the audio, and a local file of the same name can be another recording.
+    usable = [job for job in others if job['engine'] != 'youtube-transcript-api'
+              and (not is_local_file or Path(job['url']).resolve() == Path(input_path).resolve())]
+    sent = existing_job and waiting_request(config.TRANSCRIPT_PATH,
+                                            input_path if is_local_file else existing_job.get('download_path'), args.engine)
+    if (usable and not getattr(args, 'engine_chosen', False) and not args.force and not translate_to and not sent
             and not (existing_job and existing_job.get('transcription_completed'))):
-        print(f"\n[INFO] 이미 {others[0]['engine']}로 전사한 녹음이라 그 결과를 씁니다. 지금 기본 엔진으로 새로 전사하려면 "
+        # The file holds the text of the engine that wrote it last.
+        former = max(usable, key=lambda job: str(job.get('updated_at') or ''))
+        print(f"\n[INFO] 이미 {former['engine']}로 전사한 녹음이라 그 결과를 씁니다. 지금 기본 엔진으로 새로 전사하려면 "
               f"--engine {args.engine} 을 지정하세요 (호스팅 엔진은 과금).")
         args = copy.copy(args)
-        args.engine = others[0]['engine']
-        existing_job, others = others[0], others[1:]
+        args.engine = former['engine']
+        existing_job = former
+        others = [job for job in others if job is not former]
     job_id = None
     # A saved transcript without the requested translation cannot satisfy this run.
     retranslate = bool(translate_to and existing_job and existing_job.get('transcription_completed')
@@ -721,8 +729,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
             # Save transcription
             transcript_path = config.TRANSCRIPT_PATH / f"{safe_title}.txt"
-            replaces_other=any(Path(job['transcript_path'])==transcript_path for job in others)
-            if respeaker or replaces_other:
+            # Not by path: after a repair the other job points at its own corrected file.
+            if respeaker or others:
                 names=[safe_title+ending for ending in ('.txt','_diarization.json','_summary.txt',
                                                         '_speaker_names.json','.srt','.ko.txt','.ko.srt')]
                 folders=[config.TRANSCRIPT_PATH]+([config.DOWNLOADS_PATH] if args.downloads else [])
