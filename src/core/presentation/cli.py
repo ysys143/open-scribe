@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from src.core.config.settings import Config
-from src.core.speech.checkpoint import ASRResponseError,write_json
+from src.core.speech.checkpoint import ASRResponseError,file_sha,write_json
 from src.core.runtime.database import TranscriptionDatabase
 from src.integrations.downloader import YouTubeDownloader
 from src.core.speech.transcribers.openai import WhisperAPITranscriber, GPT4OTranscriber, GPT4OMiniTranscriber
@@ -94,6 +94,29 @@ def explain_unfinished(job,args,notion_state):
         print(f'  다시 만들기: 같은 명령에 --force {" ".join(flag for _,flag in stale)} (전사부터 다시 하며, 호스팅 엔진은 다시 과금합니다).')
     if notion_state.exists():
         print(f'  Notion 새 페이지: {notion_state} 를 지운 뒤 --force로 실행합니다. 기존 페이지는 Notion에서 직접 정리하세요.')
+
+
+def waiting_request(root,source,engine):
+    """The state of a request for this recording and engine whose result has not arrived, or None."""
+    found=[]
+    for state in Path(root).glob('.asr-cache/*/pending.json'):
+        try:
+            pending=json.loads(state.read_text(encoding='utf-8'))
+            identity=json.loads((state.parent/'source.json').read_text(encoding='utf-8'))
+            if identity['contract']['model']==engine and set(pending)-{'file'}:found.append((pending,identity['source_sha256']))
+        except (OSError,ValueError,KeyError,TypeError):continue
+    if not found or not source or not Path(source).is_file():return None
+    sha=file_sha(source)
+    return next((pending for pending,source_sha in found if source_sha==sha),None)
+
+
+def warn_waiting(pending):
+    if any(pending.get(key) for key in ('rid','interaction_id','transcription_id')):
+        print('\n[WARN] 이 녹음의 요청이 아직 끝나지 않은 채 남아 있고, 저장된 전사는 그 이전 것입니다. 결과를 받으려면 같은 '
+              '명령에 --force를 붙이세요 (같은 설정이면 다시 보내지 않고 이어받습니다).')
+    else:
+        print('\n[WARN] 결과를 알 수 없어 끝나지 않은 요청이 남아 있고, 저장된 전사는 그 이전 것입니다. 과금됐을 수 있습니다. '
+              '다시 보내려면 --force --discard-pending을 붙이세요.')
 
 
 def back_up(paths):
@@ -423,6 +446,11 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                        and saved_translation_target(existing_job) != translate_to)
     if retranslate:
         print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 전사를 다시 실행합니다")
+
+    if existing_job and existing_job.get('transcription_completed') and not args.force:
+        pending = waiting_request(config.TRANSCRIPT_PATH,
+                                  input_path if is_local_file else existing_job.get('download_path'), args.engine)
+        if pending: warn_waiting(pending)
 
     # A run stopped after its response arrived leaves a saved transcript older than that response.
     unfinished = None
