@@ -150,7 +150,7 @@ class RequestTests(unittest.TestCase):
         self.request()
         self.assertEqual(len(self.calls), 2)
         self.request(diarize=False)
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.calls), 2)     # speakers are not part of the recogniser's result
 
     def test_the_other_diarizer_is_selectable_and_takes_a_speaker_count(self):
         self.request({'provider_options': {'local': {'diarizer': 'community-1', 'num_speakers': 2}}})
@@ -174,12 +174,11 @@ class RequestTests(unittest.TestCase):
                 self.request({'provider_options': {'local': settings}})
         self.assertEqual(self.calls, [])
 
-    def test_a_changed_overlap_threshold_is_a_new_result_without_diarizing_again(self):
+    def test_a_changed_overlap_threshold_runs_no_model_again(self):
         self.request()
         with patch.dict(diarization.DEFAULTS, {'overlap_min_seconds': 2.75}):
             self.request()
-        self.assertEqual([name for name, _ in self.calls].count(runtime.DIARIZE), 1)
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.calls), 2)
 
     def test_missing_runtime_names_the_setup_command_and_runs_nothing(self):
         with self.assertRaisesRegex(ASRResponseError, 'scr local setup whisper-large-v3-turbo'):

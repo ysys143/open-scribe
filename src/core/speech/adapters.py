@@ -173,9 +173,9 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
     elif provider=='local':
         # Refuse before hashing or caching anything; a changed model or setting is a new result.
-        adapter_for(provider).preflight(model,options,enabled)
-        identity={**{k:v for k,v in options.items() if k!='request_timeout_seconds'},
-                  'local':adapter_for(provider).identity(model,options,enabled)}
+        language=adapter_for(provider).preflight(model,options,enabled)[1]
+        # Only what decides the recognised words; who spoke them is kept and keyed separately.
+        identity={'language':language,'local':adapter_for(provider).identity(model,options)}
     elif provider=='gemini':
         from src.core.speech.gemini import cache_identity,speakers_for
         asked,enabled=enabled,speakers_for(model,options,enabled,duration)
@@ -191,7 +191,6 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         adapter=prepare(model,options,enabled,duration,cache.root);adapter.tidy(cache.root/'0.json')
         if discard_pending:adapter.abandon()
     else:adapter=adapter_for(provider)
-    if provider=='local':adapter.refresh=refresh
     if provider=='gemini':
         from src.core.speech import gemini
         if model==gemini.FILE_MODEL and identity.get('speakers')!='builtin' and not refresh and not cache.has(0):
@@ -205,7 +204,9 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     else:
         if cached_only:
             from src.core.speech.gemini import NeedsPayment
-            raise NeedsPayment('These speakers need a new Gemini request, which is billed; the saved transcript is '
+            raise NeedsPayment('The saved result of this engine is not there (the engine, language or checkpoint changed); '
+                               'the saved transcript is unchanged. Add --force to transcribe again.' if provider=='local' else
+                               'These speakers need a new Gemini request, which is billed; the saved transcript is '
                                'unchanged. Add --force to send it.')
         done=threading.Event();started=time.monotonic()
         def waiting():
@@ -218,7 +219,9 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         finally:done.set();thread.join()
         cache.write(0,raw)
         # Speakers found for an earlier response do not belong to this one.
-        if provider=='gemini':(cache.root/gemini.LOCAL_SPEAKERS).unlink(missing_ok=True)
+        if provider in ('gemini','local'):
+            from src.core.speech import gemini
+            (cache.root/gemini.LOCAL_SPEAKERS).unlink(missing_ok=True)
         if provider in ('soniox','gemini'):adapter.finish()
     if provider=='gemini' and model==gemini.FILE_MODEL:
         local=enabled and gemini.local_diarization(options)
@@ -226,6 +229,13 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         gemini.record_run(cache.root,options,'over_limit' if over_limit else 'off' if not enabled else 'local' if local else 'builtin')
         if local:
             raw={**raw,'local_speakers':gemini.add_local_speakers(source,options,cache.root/gemini.LOCAL_SPEAKERS,refresh)}
+    if provider=='local':
+        from src.core.speech import gemini
+        gemini.record_run(cache.root,options,'local' if enabled else 'off',model)
+        if enabled and raw.get('words'):
+            print(f'[{model}] separating speakers',flush=True)
+            raw={**raw,'local_speakers':gemini.add_local_speakers(source,options,cache.root/gemini.LOCAL_SPEAKERS,refresh,
+                                                                  'transcript')}
     result=assemble([(0,raw)],model,adapter,timestamps,enabled)
     if provider=='gemini':
         result.asr_issues+=adapter.issues(raw)
@@ -238,6 +248,8 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         for issue in found:print('[WARN] '+warning_text(model,issue),flush=True)
     from src.core.speech.labels import friendly_speakers
     result=friendly_speakers(result)
+    if provider=='local':
+        result.speaker_setting=gemini.speaker_setting(options,model)
     if provider=='gemini' and model==gemini.FILE_MODEL:
         result.speaker_setting=gemini.speaker_setting(options)
         result.asr_notes=[gemini.OVER_LIMIT_NOTE] if over_limit else []

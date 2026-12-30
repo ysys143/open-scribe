@@ -81,6 +81,8 @@ scr meeting.m4a --engine local/whisper-large-v3-turbo --language ko
 - `--language`(두 글자 코드 또는 `yue`)를 바꾸면 저장된 전사를 쓰지 않고 다시 전사합니다. Whisper와 TinyASR은
   생략하면 자동 감지하며, 여러 언어가 섞였거나 확신이 낮으면 경고합니다.
 - `provider_options.local`은 로컬 화자 분리 설정입니다. 다른 hosted 엔진의 요청과 캐시에는 들어가지 않습니다.
+- 로컬 엔진은 전사 결과를 화자 분리와 따로 저장합니다. 화자 분리가 실패하거나 분리기·설정·`diarize`를 바꾸면 같은 명령이
+  화자 분리만 다시 합니다.
 - 로컬 작업은 `request_timeout_seconds`에 녹음 길이의 두 배를 더한 시간을 넘기면 중단합니다. 내려받는 패키지와
   TinyASR 모델은 해시로 확인합니다. `--force`는 화자 분리도 다시 합니다.
 - 저장 위치는 `<paths.data>/local`이며 `OPEN_SCRIBE_LOCAL_HOME`으로 바꿉니다. 지우면 설치가 모두 사라집니다.

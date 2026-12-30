@@ -444,19 +444,18 @@ class DiarizerWorkerTests(Folder):
 
 class IdentityTests(Folder):
     def identity(self, model=WHISPER):
-        return local_adapter.LocalAdapter().identity(model, {}, True)
+        return local_adapter.LocalAdapter().identity(model, {})
 
-    def test_revision_runtime_and_diarizer_are_part_of_the_cache_key(self):
+    def test_revision_and_runtime_are_part_of_the_recogniser_key_and_the_diarizer_is_not(self):
         base = self.identity()
         engine = ENGINES[WHISPER]
-        self.assertIn('diarization', base)
+        self.assertNotIn('diarization', base)
         self.assertEqual((base['checkpoint'], base['revision']), (engine.checkpoint, engine.revision))
         with patch.dict(ENGINES, {WHISPER: type(engine)(**{**engine.__dict__, 'revision': 'other'})}):
             self.assertNotEqual(self.identity(), base)
         with patch.object(runtime, 'result_fingerprint', return_value='changed'):
             changed = self.identity()
         self.assertEqual(changed['runtime'], 'changed')
-        self.assertEqual(changed['diarization']['runtime'], 'changed')
 
     def test_worker_code_is_part_of_the_result_identity_but_not_of_the_install(self):
         installed, result = runtime.fingerprint('diarize'), runtime.result_fingerprint('diarize')

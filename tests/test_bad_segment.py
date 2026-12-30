@@ -98,7 +98,7 @@ class CohereRequestTests(Folder):
 
     def test_the_piece_length_and_the_splitting_code_are_in_the_cache_key(self):
         model='local/cohere-transcribe-2-nano'
-        identity=local_adapter.LocalAdapter().identity(model,{'language':'ko'},False)
+        identity=local_adapter.LocalAdapter().identity(model,{'language':'ko'})
         self.assertEqual(identity['chunk_seconds'],[120,180,20])
         self.assertIn('def cut_points',runtime.worker_sources('cohere-transcribe-2-nano'))
 

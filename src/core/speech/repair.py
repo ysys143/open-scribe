@@ -43,7 +43,7 @@ def main(argv):
     contract=meta['contract'];adapter=adapter_for(contract['provider'])
     # Gemini: speakers only where the run had them, from the service or from the saved local diarization.
     speakers=True
-    if contract['provider']=='gemini':
+    if contract['provider'] in ('gemini','local'):
         from src.core.speech.gemini import replayed
         raws,speakers=replayed(contract,raws,cache)
     text=assemble(raws,row['engine'],adapter,True,speakers,contract.get('chunk_seconds',30))
@@ -59,7 +59,7 @@ def main(argv):
         except (OSError,ValueError):pass
     language=previous.get('language') or (contract.get('options',{}).get('language') or '').lower()
     if language:record['language']=language
-    if contract['provider']=='gemini':
+    if contract['provider'] in ('gemini','local'):
         from src.core.speech.gemini import OVER_LIMIT_NOTE,RUN,stored
         run=stored(cache,RUN)
         if run:

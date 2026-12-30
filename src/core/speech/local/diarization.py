@@ -66,12 +66,6 @@ def decode_audio(source, target):
                     '-c:a', 'pcm_s16le', str(target)], check=True, capture_output=True)
 
 
-def result_identity(chosen):
-    """What, besides the audio, decides the diarizer's output and what is derived from it."""
-    name, _, revision, _ = DIARIZERS[chosen['diarizer']]
-    return {**chosen, 'revision': revision, 'runtime': runtime.result_fingerprint(name)}
-
-
 def _worker_result(audio, chosen, options):
     name, script, _, keys = DIARIZERS[chosen['diarizer']]
     record = runtime.ready(name)

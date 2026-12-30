@@ -120,6 +120,7 @@ class LocalStepTests(Requests):
 
 class Cli(unittest.TestCase):
     """`scr FILE --engine google/...` twice and more over one database, counting paid requests."""
+    engine=T.FILE
     TURNS=T.DiarizationChoiceTests.TURNS
 
     def setUp(self):
@@ -146,7 +147,7 @@ class Cli(unittest.TestCase):
         from src.core.presentation.cli import create_argument_parser,process_single_video
         from src.core.providers import models
         from src.core.speech.transcribers import modern
-        args=create_argument_parser().parse_args([str(self.audio),'--engine',T.FILE,'--no-summary','--no-translate',
+        args=create_argument_parser().parse_args([str(self.audio),'--engine',self.engine,'--no-summary','--no-translate',
                                                   '--no-downloads',*extra])
         settings={'stages':{'asr':{'provider':'auto','options':self.options}}}
         said=io.StringIO()

@@ -155,7 +155,7 @@ class LocalEngineOverlapTests(unittest.TestCase):
                  patch('src.core.speech.audio.get_audio_duration', return_value=4), \
                  contextlib.redirect_stdout(io.StringIO()):
                 result = single_request(config, source, 'local/whisper-large-v3-turbo', {}, 'local', True, False)
-            saved = (Path(result.asr_cache) / '0.json').read_text(encoding='utf-8')
+            saved = (Path(result.asr_cache) / 'local-speakers.json').read_text(encoding='utf-8')
         self.assertEqual(str(result), '화자 1: one two\n화자 2: [겹침] three four')
         self.assertIn('"overlaps"', saved)
 

@@ -400,17 +400,17 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         print(f"\n[INFO] 저장된 전사의 언어가 {language}가 아니어서 다시 전사합니다")
         retranslate = True
 
-    # Gemini file model: how speakers are made can change without the recording being sent again.
+    # Gemini file model and on-device engines: speakers can be redone without sending or recognising again.
     from src.core.speech import gemini
     respeaker = False
-    if (args.engine == gemini.FILE_MODEL and not args.force and not retranslate and existing_job
+    if ((args.engine == gemini.FILE_MODEL or args.engine.startswith('local/')) and not args.force and not retranslate and existing_job
             and existing_job.get('transcription_completed') and Path(existing_job.get('transcript_path') or '').is_file()):
         made = saved_status(existing_job,'speakers')
         if made:
             from src.core.providers.models import stage
-            respeaker = made != gemini.speaker_setting(stage('asr').get('options',{}))
+            respeaker = made != gemini.speaker_setting(stage('asr').get('options',{}),args.engine)
             if respeaker:
-                print('\n[INFO] 화자 설정이 바뀌어 저장된 Gemini 응답으로 화자 단계만 다시 합니다 (요약은 다시 만들지 않습니다)')
+                print('\n[INFO] 화자 설정이 바뀌어 저장된 전사 응답으로 화자 단계만 다시 합니다 (요약은 다시 만들지 않습니다)')
 
     if existing_job:
         job_id = existing_job['id']
@@ -535,7 +535,12 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending,
                              'language':getattr(args,'language',None)}
                             if isinstance(transcriber,ModernTranscriber) else {})
-            if respeaker:refresh_kwargs['cached_only']=True
+            if respeaker:
+                refresh_kwargs['cached_only']=True
+                # The saved result is found under the language it was made with, also one given only on the command line.
+                if args.engine.startswith('local/') and not language:
+                    language=saved_status(existing_job,'language')
+                    refresh_kwargs['language']=language
             try:
                 # YouTube Transcript API uses URL directly, not audio file
                 if args.engine == 'youtube-transcript-api':

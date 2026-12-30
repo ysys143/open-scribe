@@ -108,16 +108,16 @@ class NeedsPayment(ASRResponseError):
     """Only saved responses may be used, and none has what was asked for."""
 
 
-def speaker_setting(options):
+def speaker_setting(options,model=None):
     """What was asked about speakers, as recorded next to a transcript: a change means doing that step again."""
     if options.get('diarize') is False:return 'off'
-    if not local_diarization(options):return 'builtin'
+    if not str(model).startswith('local/') and not local_diarization(options):return 'builtin'
     from src.core.speech.local.diarization import diarization_options
     return 'local '+json.dumps(diarization_options(options),sort_keys=True)
 
 
-def record_run(folder,options,made):
-    write_json(Path(folder)/RUN,{'setting':speaker_setting(options),'made':made})
+def record_run(folder,options,made,model=None):
+    write_json(Path(folder)/RUN,{'setting':speaker_setting(options,model),'made':made})
 
 
 def stored(folder,name):
@@ -137,10 +137,10 @@ def without_labels(raw):
     return raw
 
 
-def add_local_speakers(path,options,saved,refresh=False):
-    """Local diarization of the whole recording, kept beside the paid response and never inside it.
+def add_local_speakers(path,options,saved,refresh=False,transcript='Gemini transcript'):
+    """Local diarization of the whole recording, kept beside the transcription response and never inside it.
 
-    Another diarizer, setting or a failure here therefore never sends the recording to Gemini again.
+    Another diarizer, setting or a failure here therefore never sends or recognises the recording again.
     """
     from src.core.speech.local.diarization import diarization_options,diarize
     from src.core.speech.overlap import overlap_intervals
@@ -149,7 +149,7 @@ def add_local_speakers(path,options,saved,refresh=False):
     try:found=diarize(path,options,refresh=refresh)
     except (ASRResponseError,RuntimeError,ValueError,OSError,subprocess.SubprocessError) as error:
         again='run the same command again'+(' without --force' if refresh else '')
-        raise SpeakerStepError(f'Local diarization failed: {error}. The Gemini transcript is saved; {again} '
+        raise SpeakerStepError(f'Local diarization failed: {error}. The {transcript} is saved; {again} '
                                'to repeat only this step, or set stages.asr.options.diarize to false') from None
     full='channels' in found and found.get('channels_used',0)>=found['channels']
     if full:
@@ -177,6 +177,13 @@ def replayed(contract,raws,cache):
 
     Labels are asked for and absent when the local step failed or its file is gone, so that the result says so.
     """
+    if contract.get('provider')=='local':
+        if (stored(cache,RUN) or {}).get('made')=='off':return raws,False
+        local=stored(cache,LOCAL_SPEAKERS)
+        # Without the file the words stay unlabelled and the result says so; older caches hold their speakers.
+        if local and {'turns','overlaps','speaker_limit_reached'}<=set(local):
+            raws=[(index,{**raw,'local_speakers':local}) for index,raw in raws]
+        return raws,True
     if contract['model']!=FILE_MODEL:return raws,False
     made=(stored(cache,RUN) or {}).get('made')
     if made in ('off','over_limit'):return raws,False

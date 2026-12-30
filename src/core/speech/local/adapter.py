@@ -5,7 +5,7 @@ import tempfile
 from src.core.speech.adapters import SpeechAdapter
 from src.core.speech.local import chunks, diarization, runtime
 from src.core.speech.local.engines import ENGINES, check_language
-from src.core.speech.local.merge import spaced_words
+from src.core.speech.local.merge import assign_speakers, spaced_words
 
 
 SEGMENT_CODES = {'not_transcribed': 'untranscribed_segment'}
@@ -29,7 +29,18 @@ def warning_text(model, issue):
 
 
 class LocalAdapter(SpeechAdapter):
-    refresh = False  # --force: separate speakers again, too
+    def normalize(self, data):
+        """The recogniser's result, with the separately saved speakers put on its words."""
+        local = data.get('local_speakers') if isinstance(data, dict) else None
+        if local:
+            # A marked gap has no speaker.
+            gaps = {(segment['start'], segment['end']) for segment in data.get('failed_segments') or []}
+            words = [{**word, 'speaker_id': '?' if (word['start'], word['end']) in gaps else spoken['speaker']}
+                     for word, spoken in zip(data['words'], assign_speakers(data['words'], local['turns']))]
+            data = {**data, 'words': words, 'speaker_turns': local['turns'], 'overlaps': local['overlaps']}
+            if local['speaker_limit_reached']:
+                data['speaker_limit_reached'] = True
+        return super().normalize(data)
 
     def issues(self, raw):
         return list(raw.get('warnings') or [])
@@ -47,8 +58,8 @@ class LocalAdapter(SpeechAdapter):
                     f'{error} (or set stages.asr.options.diarize to false)') from None
         return engine, language, record
 
-    def identity(self, model, options, diarize):
-        """What, besides the audio, decides a result; part of the cache key."""
+    def identity(self, model, options):
+        """What, besides the audio and language, decides the recognised words; part of the cache key."""
         engine = ENGINES[model]
         value = {'checkpoint': engine.checkpoint, 'revision': engine.revision,
                  'runtime': runtime.result_fingerprint(engine.name)}
@@ -56,8 +67,6 @@ class LocalAdapter(SpeechAdapter):
             value['chunk_seconds'] = [chunks.MIN_SECONDS, chunks.MAX_SECONDS]
         elif engine.worker == 'cohere.py':
             value['chunk_seconds'] = [chunks.PIECE_MIN_SECONDS, chunks.PIECE_MAX_SECONDS, chunks.SMALLEST_SECONDS]
-        if diarize:
-            value['diarization'] = diarization.result_identity(diarization.diarization_options(options))
         return value
 
     def request(self, path, model, options, diarize):
@@ -83,20 +92,9 @@ class LocalAdapter(SpeechAdapter):
         failed = data.get('failed_segments') or []
         doubts += [{'code': SEGMENT_CODES[segment['kind']], 'start': segment['start'], 'end': segment['end']}
                    for segment in failed]
-        result = {'text': text, 'words': words, 'verbatim_spacing': True,
-                  'language': data.get('language') or language, 'speaker_turns': [], 'warnings': doubts}
-        if diarize and words:
-            print(f'[{model}] separating speakers', flush=True)
-            found = diarization.add_speakers(path, words, options, refresh=self.refresh)
-            # A marked gap has no speaker.
-            blocks = {(segment['start'], segment['end']) for segment in failed}
-            for unit in found['words']:
-                if (unit['start'], unit['end']) in blocks:
-                    unit['speaker_id'] = '?'
-            result.update(words=found['words'], speaker_turns=found['speaker_turns'], overlaps=found['overlaps'])
-            if found['speaker_limit_reached']:
-                result['speaker_limit_reached'] = True
-        return result
+        return {'text': text, 'words': words, 'verbatim_spacing': True,
+                'language': data.get('language') or language, 'speaker_turns': [], 'warnings': doubts,
+                'failed_segments': failed}
 
     def worker_request(self, engine, record, audio, language):
         request = {'audio': str(audio), 'language': language, 'checkpoint': engine.checkpoint,
