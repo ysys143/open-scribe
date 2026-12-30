@@ -100,7 +100,9 @@ def main():
         ledger.charge(model,billed,label)
         started=time.monotonic()
         try:
-            result=single_request(config,source,model,options or {},'gemini',policy(model,{})[2],True,True)
+            options=options or {}
+            if model==gemini.FILE_MODEL:options={**options,'provider_options':{'gemini':{'builtin_diarization':True}}}
+            result=single_request(config,source,model,options,'gemini',policy(model,options)[2],True,True)
         except Exception as error:
             print(f'[fail] {type(error).__name__}: {error}',flush=True);return None
         print(f'[ok] {time.monotonic()-started:.0f}s elapsed; issues {result.asr_issues}; cache {result.asr_cache}',flush=True)

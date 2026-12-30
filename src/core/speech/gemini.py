@@ -31,6 +31,7 @@ MAX_BYTES=2*1024**3
 POLL_SECONDS=3
 READ_BACKOFF=(2,5)
 FILE_LIFETIME=48*3600          # the Files API removes an upload by itself after this
+JOB_LIFETIME=55*24*3600        # and a stored interaction after this, on the paid tier
 JOB_HINT=('If Google made the job, it and its result are kept there (55 days on the paid tier, 1 on the free tier) '
           'and the API cannot list it: find and delete it at https://aistudio.google.com/logs')
 MIME={'.wav':'audio/wav','.mp3':'audio/mp3','.aif':'audio/aiff','.aiff':'audio/aiff','.aac':'audio/aac',
@@ -61,6 +62,45 @@ def options_for(options):
     return (options.get('provider_options') or {}).get('gemini',{})
 
 
+def builtin_diarization(options):
+    value=options_for(options).get('builtin_diarization',False)
+    if not isinstance(value,bool):
+        raise ASRResponseError('stages.asr.options.provider_options.gemini.builtin_diarization must be true or false')
+    return value
+
+
+def local_diarizer():
+    """The seam for speakers from an on-device diarizer; there is none yet.
+
+    An implementation returns an object with
+      ready()              raise ASRResponseError if it cannot run; called before anything is uploaded
+      turns(path)          [{'start','end','speaker'}] in seconds, stored with the response
+      assign(words,turns)  the words [{'text','start','end'}] with 'speaker' set
+    """
+    return None
+
+
+def speakers_by_default(options):
+    return builtin_diarization(options) or local_diarizer() is not None
+
+
+def apply_local_speakers(tokens,turns):
+    """Where a local diarizer's result meets the normalized words, before any layout."""
+    diarizer=local_diarizer()
+    if diarizer is None:raise ASRResponseError('this response was labelled by a local diarizer that is not available')
+    timed=[t for t in tokens if t['start_ms'] is not None]
+    words=diarizer.assign([{'text':t['text'],'start':t['start_ms']/1000,
+                            'end':(t['end_ms'] if t['end_ms'] is not None else t['start_ms'])/1000} for t in timed],turns)
+    for token,word in zip(timed,words):token['speaker']=word['speaker']
+    return tokens
+
+
+def asked_for_speakers(options,raws):
+    """Whether a stored response was meant to carry speakers, for replaying it."""
+    if options.get('diarize') is False:return False
+    return builtin_diarization(options) or any('local_turns' in raw for raw in raws)
+
+
 def cache_identity(options):
     """How fast or how long to wait does not change the result, so it must not orphan paid work."""
     identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
@@ -69,6 +109,9 @@ def cache_identity(options):
         kept={k:v for k,v in providers.pop('gemini',{}).items() if k!='send_speed'}
         if kept:providers['gemini']=kept
         identity['provider_options']=providers or None
+    # A response labelled locally is not the one an earlier build stored without speakers.
+    if options.get('diarize') is not False and not builtin_diarization(options) and local_diarizer() is not None:
+        identity['speakers']='local'
     return identity
 
 
@@ -83,18 +126,65 @@ def prepare(model,options,diarize,duration,root):
             raise ASRResponseError('stages.asr.options.provider_options.gemini.send_speed must be a positive number')
         return GeminiLiveAdapter(Path(root))
     if duration>MAX_SECONDS:raise ASRResponseError('Input exceeds the gemini-transcribe-1 8 hour limit; not split')
-    if diarize and duration>DIARIZE_MAX_SECONDS:
+    builtin=builtin_diarization(options);diarizer=None
+    if not diarize:
+        print('[info] no speakers requested; for gemini-transcribe-1\'s own diarization (up to 15 minutes) set '
+              'stages.asr.options.provider_options.gemini.builtin_diarization to true',flush=True)
+    elif not builtin:
+        diarizer=local_diarizer()
+        if diarizer is None:
+            raise ASRResponseError(
+                'Speakers for gemini-transcribe-1 come from local diarization, which is not available yet; nothing was sent. '
+                'Set stages.asr.options.provider_options.gemini.builtin_diarization to true (recordings up to 15 minutes), '
+                'set diarize to false, or use --engine soniox/stt-async-v6')
+        diarizer.ready()
+    elif duration>DIARIZE_MAX_SECONDS:
         raise ASRResponseError(
             f'gemini-transcribe-1 separates speakers only up to 15 minutes (input is {duration/60:.1f} minutes); nothing was sent. '
             'Set stages.asr.options.diarize to false for a transcript without speakers, '
             'or use --engine soniox/stt-async-v6 to keep them')
-    return GeminiAdapter(Path(root)/'pending.json')
+    return GeminiAdapter(Path(root)/'pending.json',diarizer)
 
 
 def _milliseconds(value):
     """A duration string such as "1.200s"."""
     try:return round(float(str(value).removesuffix('s'))*1000)
     except ValueError:return None
+
+
+def _spoken(data):
+    return any(c.isalnum() for c in data.decode('utf-8','ignore'))
+
+
+def _spell(text,words):
+    """[(piece of text, its annotation or None)]; the pieces are the text, nothing added or lost.
+
+    start_index and end_index are UTF-8 byte offsets. A word whose range does not hold it is taken
+    where it follows directly, or where it occurs only once; otherwise its stretch has no owner.
+    """
+    data=text.encode('utf-8');position=0;pieces=[]
+    marks=CLOSERS+TERMINATORS+',;:、，…'
+    for word in words:
+        needle=str(word.get('text') or '').strip().encode('utf-8')
+        if not needle:continue
+        start,end=word.get('start_index'),word.get('end_index')
+        if not (isinstance(start,int) and isinstance(end,int) and position<=start<end<=len(data)
+                and data[start:end].strip()==needle):
+            start=data.find(needle,position)
+            if start<0 or _spoken(data[position:start]) and data.find(needle,start+1)>=0:continue
+            end=start+len(needle)
+        gap=data[position:start].decode('utf-8','ignore')
+        if _spoken(data[position:start]):
+            pieces.append((gap.rstrip(),None));gap=gap[len(gap.rstrip()):]
+        # Punctuation right after a word belongs to it.
+        rest=data[end:].decode('utf-8','ignore')
+        tail=rest[:len(rest)-len(rest.lstrip(marks))]
+        piece=gap+data[start:end].decode('utf-8','ignore')+tail
+        pieces.append((piece,word));position=end+len(tail.encode('utf-8'))
+    rest=data[position:]
+    if _spoken(rest):pieces.append((rest.decode('utf-8','ignore'),None))
+    elif rest and pieces:pieces[-1]=(pieces[-1][0]+rest.decode('utf-8','ignore'),pieces[-1][1])
+    return pieces
 
 
 def _tokens(steps):
@@ -106,42 +196,25 @@ def _tokens(steps):
             if not isinstance(content,dict) or content.get('type')!='text':continue
             text=content.get('text') or '';texts.append(text)
             words=[a for a in content.get('annotations') or [] if isinstance(a,dict) and a.get('type')=='word_info']
-            data=text.encode('utf-8');position=0;pieces=[]
-            # start_index and end_index are UTF-8 byte offsets into content.text.
-            for word in words:
-                end=word.get('end_index')
-                if not isinstance(end,int) or not position<end<=len(data):break
-                try:pieces.append(data[position:end].decode('utf-8'))
-                except UnicodeDecodeError:break
-                position=end
-                # Punctuation between two words belongs to the earlier one.
-                if len(pieces)>1:
-                    mark=pieces[-1][:len(pieces[-1])-len(pieces[-1].lstrip(CLOSERS+TERMINATORS+',;:、，…'))]
-                    pieces[-2]+=mark;pieces[-1]=pieces[-1][len(mark):]
-            if len(pieces)==len(words) and words:
-                try:pieces[-1]+=data[position:].decode('utf-8')
-                except UnicodeDecodeError:pass
-            else:
-                pieces=[(' ' if i else '')+str(w.get('text') or '') for i,w in enumerate(words)]
-            # The text is the record: where the words do not spell it, keep it whole and say so.
-            if text.strip() and ''.join(''.join(pieces).split())!=''.join(text.split()):
-                speakers={w.get('speaker') for w in words}
-                tokens.append({'text':(' ' if tokens else '')+text,'speaker':speakers.pop() if len(speakers)==1 else None,
-                               'start_ms':_milliseconds(words[0].get('start_offset')) if words else None,
-                               'end_ms':_milliseconds(words[-1].get('end_offset')) if words else None,'mismatch':True})
-                continue
-            if pieces and tokens and not pieces[0][:1].isspace():pieces[0]=' '+pieces[0]
-            for word,piece in zip(words,pieces):
-                tokens.append({'text':piece,'speaker':word.get('speaker'),
-                               'start_ms':_milliseconds(word.get('start_offset')),'end_ms':_milliseconds(word.get('end_offset'))})
+            labelled=any(w.get('speaker') is not None for w in words)
+            pieces=_spell(text,words) if text.strip() else [((' ' if i else '')+str(w.get('text') or ''),w) for i,w in enumerate(words)]
+            if pieces and tokens and not pieces[0][0][:1].isspace():pieces[0]=(' '+pieces[0][0],pieces[0][1])
+            for piece,word in pieces:
+                if word is None:
+                    # Text no annotation accounts for: kept, and shown as nobody's in particular.
+                    tokens.append({'text':piece,'speaker':'?' if labelled or any(x['speaker'] for x in tokens) else None,
+                                   'start_ms':None,'end_ms':None,'mismatch':True})
+                else:
+                    tokens.append({'text':piece,'speaker':word.get('speaker'),
+                                   'start_ms':_milliseconds(word.get('start_offset')),'end_ms':_milliseconds(word.get('end_offset'))})
     return tokens,' '.join(t.strip() for t in texts if t.strip())
 
 
 class GeminiAdapter(SpeechAdapter):
     """`state` keeps the remote ids so an interrupted run resumes instead of paying twice."""
-    def __init__(self,state=None):
+    def __init__(self,state=None,diarizer=None):
         self.state=Path(state) if state else None
-        self.remote={}
+        self.remote={};self.diarizer=diarizer
 
     def normalize(self,data):
         if isinstance(data,dict) and 'pieces' in data:
@@ -151,6 +224,7 @@ class GeminiAdapter(SpeechAdapter):
             tokens,text=_tokens(data['steps'])
             if not tokens:return super().normalize({'text':text})
         else:return super().normalize(data)
+        if data.get('local_turns') is not None:tokens=apply_local_speakers(tokens,data['local_turns'])
         if not tokens:return super().normalize({'text':''})
         source=''.join(t['text'] for t in tokens if t.get('translation_status')!='translation')
         return SonioxAdapter().normalize({'tokens':tokens,'text':source,'verbatim_spacing':True})
@@ -247,6 +321,9 @@ class GeminiAdapter(SpeechAdapter):
                 except (OSError,ValueError,AttributeError):continue
                 left=self._delete(client,record)
                 if time.time()-since>FILE_LIFETIME:left.pop('file',None)
+                if time.time()-since>JOB_LIFETIME and left.get('interaction_id'):
+                    print(f'[warn] gemini interaction {left.pop("interaction_id")} could not be deleted and is past the '
+                          '55 day retention; no longer retried',flush=True)
                 if left:write_json(path,{**left,'since':since})
                 else:path.unlink(missing_ok=True)
 
@@ -332,7 +409,7 @@ class GeminiAdapter(SpeechAdapter):
                 path=converted;mime='audio/flac'
             info=self._upload(client,path,mime)
         mode={'type':'verbatim','timestamp_granularities':['word']}
-        if diarize:mode['diarization_mode']='speaker'
+        if diarize and not self.diarizer:mode['diarization_mode']='speaker'
         config={'mode':mode}
         if options.get('language'):config['language_codes']=[options['language'].lower()]
         body={'model':model.split('/',1)[1],
@@ -386,13 +463,17 @@ class GeminiAdapter(SpeechAdapter):
                     raise ASRResponseError(f'Gemini transcription {status}: {job.get("error")}')
                 elapsed=int(time.monotonic()-started)
                 if elapsed>=timeout:
-                    raise ASRResponseError(f'Gemini still {status} after {timeout}s; run the same command again to resume')
+                    hint='' if status=='in_progress' else ', or --discard-pending to give it up and send it again (billed again)'
+                    raise ASRResponseError(f'Gemini still {status} after {timeout}s; run the same command again to resume{hint}')
                 if reported is None or elapsed-reported>=15:
                     reported=elapsed;print(f'Gemini {status}: {elapsed}s',flush=True)
                 time.sleep(POLL_SECONDS)
             # Nothing is stored or deleted for a result that cannot be read.
             if not isinstance(job.get('steps'),list):raise ASRResponseError('Gemini returned an unreadable transcript; run again to resume')
-            return {**job,'id':remote['interaction_id']}
+            result={**job,'id':remote['interaction_id']}
+            # A failure here leaves the job pending, so a rerun fetches it again without paying.
+            if self.diarizer:result['local_turns']=self.diarizer.turns(path)
+            return result
 
 
 def _reason(response):

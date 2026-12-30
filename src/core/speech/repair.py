@@ -42,7 +42,10 @@ def main(argv):
     if [n for n,_ in raws]!=list(range(expected)):raise ValueError('Incomplete cache; no inference started')
     contract=meta['contract'];adapter=adapter_for(contract['provider'])
     # A Gemini live model has no speaker labels to restore.
-    speakers=contract['provider']!='gemini' or row['engine'] in DIARIZING
+    speakers=True
+    if contract['provider']=='gemini':
+        from src.core.speech.gemini import asked_for_speakers
+        speakers=row['engine'] in DIARIZING and asked_for_speakers(contract.get('options',{}),[r for _,r in raws])
     text=assemble(raws,row['engine'],adapter,True,speakers,contract.get('chunk_seconds',30))
     # What the adapter found wrong with a response is still wrong when it is replayed.
     for _,raw in raws:text.asr_issues+=getattr(adapter,'issues',lambda raw:[])(raw)

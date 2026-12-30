@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add three Gemini API engines (`providers.gemini.api_key_file` / `GEMINI_API_KEY`): `google/gemini-transcribe-1` (file, word times and up to 8 speakers), `google/gemini-transcribe-live-1` (Live API transcription) and `google/gemini-4-live-translate` (Live API translation, needs `--translate-to`). New dependency: `websockets`.
+- Add three Gemini API engines (`providers.gemini.api_key_file` / `GEMINI_API_KEY`): `google/gemini-transcribe-1` (file, word times; its own diarization is off unless `provider_options.gemini.builtin_diarization` is true, recordings up to 15 minutes), `google/gemini-transcribe-live-1` (Live API transcription) and `google/gemini-4-live-translate` (Live API translation, needs `--translate-to`). New dependency: `websockets`.
 - `--translate-to` and `stages.asr.options.translation_target` also accept codes such as `zh-Hans` and `pt-BR` (Gemini only; Soniox still takes two letters).
 - Add `soniox/stt-async-v6` (Soniox async file API) with speaker diarization: whole file up to 300 minutes, one labelled turn per speaker change. Configure `providers.soniox.api_key_file` / `SONIOX_API_KEY`.
 - Soniox translation: `--translate-to LANG` (or `stages.asr.options.translation_target`) adds a `→` line under each speaker turn. A saved transcript without that translation is transcribed again when the flag asks for it. Caches of other models keep their identity.

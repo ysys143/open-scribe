@@ -10,6 +10,7 @@ from array import array
 import base64
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,8 @@ OUTPUT_RATE=24000
 CHUNK=3200              # 100 ms of 16 kHz 16-bit mono
 CUT_SEARCH_SECONDS=20
 GO_AWAY_SECONDS=5
+# A voice activity without words that ended this long before the next one began was noise.
+NOISE_GAP_MS=5000
 # The translation trails the speech and stops with the input, so silence follows each part.
 TRAILING_SECONDS=6
 SETUP_TIMEOUT=30
@@ -68,6 +71,12 @@ def _ends(text):
     return text.rstrip().rstrip(CLOSERS)[-1:] in tuple(TERMINATORS)
 
 
+def _count(text):
+    """Sentences in text, an unfinished last one included."""
+    parts=re.split(r'[。？！]+|[.?!]+(?=\s|["\'”’)\]]|$)',text)
+    return sum(any(c.isalnum() for c in part) for part in parts)
+
+
 def translation_missing(events,target):
     """Signs that speech in another language was left without its translation.
 
@@ -78,8 +87,13 @@ def translation_missing(events,target):
     inputs=[i for i,e in enumerate(events) if e['type']=='input' and primary(e.get('language'))!=primary(target)]
     if not inputs:return False
     outputs=[i for i,e in enumerate(events) if e['type']=='output']
-    if not outputs or inputs[-1]>outputs[-1]:return True
-    return _ends(events[inputs[-1]]['text']) and not _ends(events[outputs[-1]]['text'])
+    if not outputs:return True
+    finished=_ends(events[outputs[-1]]['text'])
+    if inputs[-1]>outputs[-1]:
+        # A final may simply arrive after its translation: then the sentences are all there.
+        said=_count(' '.join(events[i]['text'] for i in inputs))
+        return not (finished and _count(' '.join(events[i]['text'] for i in outputs))>=said)
+    return _ends(events[inputs[-1]]['text']) and not finished
 
 
 def setup_message(model,options):
@@ -118,6 +132,22 @@ class Session:
         try:return round(self.start/32+float(str(value).removesuffix('s'))*1000)
         except ValueError:return None
 
+    def _activity(self):
+        """(start of the activity this final belongs to, whether that is a guess).
+
+        The service names no activity in a final. The oldest one still open is taken; it is certain
+        only when it is the only one or words were heard while it was the latest.
+        """
+        def noise(here,after):
+            return (not here['spoken'] and None not in (here['end'],after['start'])
+                    and after['start']-here['end']>NOISE_GAP_MS)
+        self.voices=[v for i,v in enumerate(self.voices) if i+1==len(self.voices) or not noise(v,self.voices[i+1])]
+        if not self.voices:return None,False
+        first=self.voices.pop(0)
+        doubt=first['doubt'] or bool(self.voices) and not first['spoken']
+        if doubt and self.voices:self.voices[0]['doubt']=True
+        return first['start'],doubt
+
     def handle(self,raw):
         message=redact(json.loads(raw))
         if 'goAway' in message and not self.go_away:
@@ -128,7 +158,9 @@ class Session:
         # Finals carry no offsets; the voice activity signal says where the utterance began.
         voice=message.get('voiceActivity') or {}
         if voice.get('type')=='ACTIVITY_START':
-            self.voices.append({'start':self._stamp(voice.get('audioOffset')),'spoken':False})
+            self.voices.append({'start':self._stamp(voice.get('audioOffset')),'end':None,'spoken':False,'doubt':False})
+        elif voice.get('type')=='ACTIVITY_END' and self.voices:
+            self.voices[-1]['end']=self._stamp(voice.get('audioOffset'))
         if message.get('usageMetadata'):self.usage=message['usageMetadata']
         content=message.get('serverContent') or {}
         interim=(content.get('interimInputTranscription') or {}).get('text')
@@ -147,11 +179,10 @@ class Session:
                    'end_ms':self._stamp(value.get('endOffset'))}
             if kind=='input':
                 event['language']=value.get('languageCode')
-                if self.voices:
-                    # The oldest activity with words; the next one may have begun before this final.
-                    index=next((i for i,v in enumerate(self.voices) if v['spoken']),len(self.voices)-1)
-                    began=self.voices[index]['start'];del self.voices[:index+1]
-                    if event['start_ms'] is None and began is not None:event.update(start_ms=began,end_ms=began)
+                began,doubt=self._activity()
+                if event['start_ms'] is None and began is not None:
+                    event.update(start_ms=began,end_ms=began)
+                    if doubt:event['approximate']=True
             # With no server time at all, the audio position on arrival is the closest known one.
             if event['start_ms'] is None:
                 event.update(start_ms=self.position//32,end_ms=self.position//32,approximate=True)
@@ -218,8 +249,9 @@ class Session:
             except ConnectionClosed as error:
                 frame=error.rcvd
                 if ended and frame and frame.code==1000:pass
-                # Everything was sent and words came back: paying for it again would not be better.
-                elif self.position>=self.end and self.events:self.issues.append('connection_closed_early')
+                # Only a close the server announced after the whole stream, with nothing still being
+                # recognised, leaves a part worth keeping. Anything else is sent again by the next run.
+                elif ended and frame and self.events and not self.interim:self.issues.append('connection_closed_early')
                 else:
                     raise ASRResponseError(
                         f'Gemini Live connection lost ({_closed(error)}) after sending {format_timestamp((self.position-self.start)/32000)} '

@@ -164,7 +164,7 @@ Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄
 
 | `--engine` | 방식 | 결과 | 정가(오디오 1분, 2026-12-30) |
 |---|---|---|---|
-| `google/gemini-transcribe-1` | 파일 전체 | 단어 시각, 화자 최대 8명. 최대 8시간, 2 GB | 약 $0.0032 |
+| `google/gemini-transcribe-1` | 파일 전체 | 단어 시각, 화자는 옵션을 켤 때만. 최대 8시간, 2 GB | 약 $0.0032 |
 | `google/gemini-transcribe-live-1` | Live API | 문단 시각, 화자 분리 없음 | 약 $0.0064 |
 | `google/gemini-4-live-translate` | Live API | 원문과 `→` 번역. `--translate-to` 필수 | 약 $0.0368 |
 
@@ -174,19 +174,22 @@ scr meeting.m4a --engine google/gemini-transcribe-live-1
 scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
 ```
 
-- 화자 분리는 15분 이하만 됩니다. 더 긴 파일은 아무것도 보내기 전에 오류로 멈춥니다. 화자 없이 전사하려면
-  `stages.asr.options.diarize`를 false로 두고, 화자가 필요하면 Soniox나 Scribe를 씁니다.
+- `gemini-transcribe-1`은 기본적으로 화자를 나누지 않습니다. 이 모델의 자체 화자 분리(최대 8명 표기, 15분 이하)는
+  `stages.asr.options.provider_options.gemini.builtin_diarization: true`로 켭니다. 켠 채 더 긴 파일을 주면 아무것도
+  보내기 전에 멈춥니다. 옵션 없이 `diarize: true`만 주어도 멈춥니다(로컬 화자 분리는 아직 없습니다). 긴 녹음의
+  화자가 필요하면 Soniox나 Scribe를 씁니다. 응답의 단어 주석이 본문과 맞지 않는 부분은 `화자 ?`로 표시합니다.
 - 파일 모델은 올리기, 백그라운드 작업 생성, 상태 조회, 결과 저장 뒤 원격 파일과 작업 삭제 순서입니다. 끊기면 같은
   명령으로 이어받습니다. 생성 요청의 응답을 못 받은 경우는 다시 보내지 않으며, `--discard-pending`을 줘야 다시
   보냅니다(과금될 수 있음).
 - Live 모델은 파일을 실시간 속도로 보내므로 녹음 길이만큼 걸립니다. 전사는 5분, 번역은 15분 이하 조각을 조용한
   지점에서 잘라 조각마다 새 연결을 쓰고, 끝난 조각은 저장합니다. 연결이 끊기면 자동으로 다시 보내지 않으며 같은
-  명령을 실행하면 끊긴 조각부터 이어갑니다.
+  명령을 실행하면 끊긴 조각부터 이어갑니다. 전송을 다 끝낸 뒤 서버가 코드를 붙여 닫았고 인식 중인 말이 없으면
+  그 조각은 저장하고 `partial`로 표시합니다.
 - 번역 음성은 기본적으로 버립니다. `stages.asr.options.provider_options.gemini.save_translated_audio: true`면 캐시
   폴더에 `translated.wav`로 저장합니다. `send_speed`(기본 1)는 전송 속도 배수입니다. 번역은 원문보다 늦게 오므로 조각마다
   끝에 무음 6초를 덧보냅니다(그만큼 과금).
 - 전사 모델의 시각은 발화가 시작한 지점입니다. 문단 앞에만 붙고 한 발화 안의 문장에는 시각이 없습니다. 서버가
-  발화 시작을 알리지 않으면 도착 시점의 근삿값을 씁니다.
+  발화 시작을 알리지 않거나 어느 발화의 시작인지 모호하면 근삿값을 쓰고 저장한 응답에 `approximate`로 표시합니다.
 - 결과가 `partial`이면 `_asr_status.json`의 issues를 확인하세요. 번역 누락 판정(`translation_missing`)은 놓치는 경우가
   있습니다. 원문을 모두 받은 뒤 번역이 문장 끝에서 멈추면 알 수 없습니다.
 - 번역 모델의 문단 시각은 근삿값입니다. 원문과 번역은 도착 순서로 짝지어지므로 문장 단위로 정확히 대응하지 않을 수

@@ -93,6 +93,9 @@ def policy(model,options,provider='auto'):
     old=(options.get('provider_options') or {}).get('elevenlabs',{}).get('diarize') if model=='elevenlabs/scribe-v2' else None
     enabled=options.get('diarize')
     if enabled is not None and old is not None and enabled!=old:raise ASRResponseError('Conflicting diarization options')
+    if enabled is None and model=='google/gemini-transcribe-1':
+        from src.core.speech.gemini import speakers_by_default
+        enabled=speakers_by_default(options)
     enabled=enabled if enabled is not None else (old if old is not None else spec.diarization=='supported')
     if enabled and spec.diarization!='supported':raise ASRResponseError('Diarization not supported or unverified for '+model)
     allowed={'openrouter','auto'}
