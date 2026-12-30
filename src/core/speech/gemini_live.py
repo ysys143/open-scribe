@@ -218,6 +218,7 @@ def tokens_of(raw):
 
 class GeminiLiveAdapter(GeminiAdapter):
     """`root/segments` holds the finished pieces until the whole transcript is stored."""
+    streams=True
     def __init__(self,root=None):
         super().__init__(None)
         self.folder=Path(root)/'segments' if root else None

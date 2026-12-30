@@ -162,7 +162,8 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     else:
         done=threading.Event();started=time.monotonic()
         def waiting():
-            while not done.wait(5):print(f'Server response pending: {int(time.monotonic()-started)}s (server percentage unavailable)',flush=True)
+            # A live adapter shows the words as they arrive instead.
+            while not done.wait(5) and not getattr(adapter,'streams',False):print(f'Server response pending: {int(time.monotonic()-started)}s (server percentage unavailable)',flush=True)
         thread=threading.Thread(target=waiting,daemon=True);thread.start()
         try:raw=adapter.request(source,model,options,enabled)
         finally:done.set();thread.join()
