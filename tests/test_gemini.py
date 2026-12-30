@@ -772,6 +772,7 @@ class DiarizationChoiceTests(Case):
             self.run_request(FILE,api,{'provider_options':{'gemini':{'builtin_diarization':'yes'}}})
         self.assertEqual(api.calls,[])
 
+    @patch.dict('src.core.speech.local.diarization.DEFAULTS',{'overlap_min_seconds':0.5})
     def test_local_speakers_and_overlaps_at_any_length(self):
         api=self.mock(Api());self.local()
         result=self.run_request(FILE,api,{'provider_options':None},duration=3600)

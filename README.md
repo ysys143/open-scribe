@@ -94,7 +94,7 @@ scr meeting.m4a --engine local/whisper-large-v3-turbo --language ko
   같은 자리에서 `min_speakers`, `max_speakers`, `device`, `segmentation_step`, `segmentation_batch_size`,
   `embedding_batch_size`, `overlap_min_seconds`, `overlap_merge_gap`을 바꿀 수 있습니다.
 - 두 명 이상이 동시에 말한 지점에는 `[겹침]`을 넣습니다. 겹친 말은 보통 한 사람 것만 전사되므로 빠진 말이 있을 수
-  있다는 표시입니다(측정에서 겹침 안의 단어는 48~72%, 밖은 12~34%가 누락·치환). 0.5초 미만 겹침은 표시하지 않고,
+  있다는 표시입니다(측정에서 겹침 안의 단어는 48~72%, 밖은 12~34%가 누락·치환). 2초 미만 겹침은 표시하지 않고(`overlap_min_seconds`),
   전사된 단어가 없는 겹침도 시각에 맞춰 표시합니다. 구간과 화자는 `<제목>_diarization.json`의 `overlaps`에
   저장합니다. 로컬 diarizer를 쓰지 않는 엔진의 출력은 바뀌지 않습니다.
 

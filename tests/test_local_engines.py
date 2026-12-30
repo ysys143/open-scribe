@@ -176,7 +176,7 @@ class RequestTests(unittest.TestCase):
 
     def test_a_changed_overlap_threshold_is_a_new_result_without_diarizing_again(self):
         self.request()
-        with patch.dict(diarization.DEFAULTS, {'overlap_min_seconds': 0.75}):
+        with patch.dict(diarization.DEFAULTS, {'overlap_min_seconds': 2.75}):
             self.request()
         self.assertEqual([name for name, _ in self.calls].count(runtime.DIARIZE), 1)
         self.assertEqual(len(self.calls), 3)

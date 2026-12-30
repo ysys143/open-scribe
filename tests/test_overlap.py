@@ -127,6 +127,15 @@ class MarkerTests(unittest.TestCase):
 
 
 class LocalEngineOverlapTests(unittest.TestCase):
+    def test_only_overlaps_of_two_seconds_or_more_are_marked_by_default(self):
+        from src.core.speech.local.diarization import diarization_options
+        chosen = diarization_options({})
+        turns = [{'start': 0, 'end': 20, 'speaker': 'A'}, {'start': 2, 'end': 3.9, 'speaker': 'B'},
+                 {'start': 10, 'end': 12, 'speaker': 'B'}]
+        found = overlap_intervals(turns, chosen['overlap_min_seconds'], chosen['overlap_merge_gap'])
+        self.assertEqual([(item['start'], item['end']) for item in found], [(10, 12)])
+
+    @patch.dict('src.core.speech.local.diarization.DEFAULTS',{'overlap_min_seconds':0.5})
     def test_overlaps_come_from_the_non_exclusive_turns_and_reach_the_cache(self):
         def worker(name, argv, request):
             if name == runtime.DIARIZE:

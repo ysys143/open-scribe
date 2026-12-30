@@ -28,7 +28,7 @@ from src.core.speech.local.merge import assign_speakers
 from src.core.speech.overlap import overlap_intervals
 
 # Measured choices; see docs/local-engines.md. stages.asr.options.provider_options.local overrides them.
-DEFAULTS = {'diarizer': 'nemotron-3', 'overlap_min_seconds': 0.5, 'overlap_merge_gap': 0.5,
+DEFAULTS = {'diarizer': 'nemotron-3', 'overlap_min_seconds': 2.0, 'overlap_merge_gap': 0.5,
             # Used by community-1 only.
             'device': 'mps', 'segmentation_step': 0.2, 'segmentation_batch_size': 8, 'embedding_batch_size': 8}
 SPEAKER_HINTS = ('num_speakers', 'min_speakers', 'max_speakers')

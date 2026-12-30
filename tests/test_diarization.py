@@ -37,6 +37,7 @@ class DiarizationOnlyTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()):
             return diarization.add_speakers(self.audio, self.words, cache_dir=self.root / 'cache', **extra)
 
+    @patch.dict('src.core.speech.local.diarization.DEFAULTS',{'overlap_min_seconds':0.5})
     def test_words_get_speakers_and_overlaps_without_touching_the_input(self):
         found = self.add()
         self.assertEqual([w['speaker_id'] for w in found['words']], ['SPEAKER_00', 'SPEAKER_01'])
@@ -45,6 +46,7 @@ class DiarizationOnlyTests(unittest.TestCase):
                          [{'start': 1.5, 'end': 2.5, 'speakers': ['SPEAKER_00', 'SPEAKER_01']}])
         self.assertEqual(sorted(self.words[0]), ['end', 'start', 'text'])
 
+    @patch.dict('src.core.speech.local.diarization.DEFAULTS',{'overlap_min_seconds':0.5})
     def test_the_result_feeds_the_shared_layout_and_marker(self):
         found = self.add()
         data = {'text': 'hello there', 'words': found['words'], 'overlaps': found['overlaps'],
