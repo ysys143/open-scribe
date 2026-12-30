@@ -381,6 +381,33 @@ class TinyasrWorkerTests(Folder):
         self.assertAlmostEqual(pushed[0][1], 16 / 32768)
 
 
+class TinyasrLanguageTests(Folder):
+    def test_windows_across_the_recording_decide_and_disagreement_is_reported(self):
+        import ctypes
+        write_wav(self.root / 'a.wav', 200)
+        models = self.root / 'models'
+        models.mkdir()
+        for name in ('ko.tzf', 'en-es-it-pt.tzf', 'silero_vad.onnx', 'tinylid.bin'):
+            (models / name).write_bytes(b'x')
+        heard = iter([(b'en', 0.6), (b'ko', 0.9), (b'ko', 0.9)])
+        library = MagicMock()
+        library.tinyasr_load_file.return_value = 1
+        library.tinyasr_file_new.return_value = 1
+        library.tinyasr_file_next.return_value = None
+
+        def detect(lid, samples, count, allowed, found, size, probability):
+            code, value = next(heard)
+            found.value = code
+            probability._obj.value = value
+            return 1
+        library.tinylid_detect.side_effect = detect
+        request = {'audio': str(self.root / 'a.wav'), 'language': None, 'output': str(self.root / 'out.json'),
+                   'setup': {'library': 'lib', 'models': str(models)}}
+        with patch.object(ctypes, 'CDLL', return_value=library):
+            data, _ = run_script(LOCAL / 'workers/tinyasr.py', request, {})
+        self.assertEqual((data['language'], data['language_warning']), ('ko', 'mixed'))
+
+
 class DiarizerWorkerTests(Folder):
     def test_nemotron_keeps_both_timelines_apart(self):
         rows = [[0.9, 0.6] + [0.0] * 6] * 100 + [[0.0, 0.9] + [0.0] * 6] * 100
