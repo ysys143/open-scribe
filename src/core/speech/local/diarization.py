@@ -114,7 +114,7 @@ def add_speakers(audio, words, options=None, cache_dir=None, refresh=False):
     result = diarize(audio, options, cache_dir, refresh)
     spoken = [{**{key: value for key, value in word.items() if key != 'speaker'}, 'speaker_id': word['speaker']}
               for word in assign_speakers(words, result['turns'])]
-    full = 'channels' in result and result['channels_used'] >= result['channels']
+    full = 'channels' in result and result.get('channels_used', 0) >= result['channels']
     if full:
         print(f'[WARN] {chosen["diarizer"]} used all {result["channels"]} speaker channels. Speakers beyond that are '
               'merged into these; use the community-1 diarizer for this recording.', flush=True)

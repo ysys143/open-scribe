@@ -179,3 +179,9 @@ TinyASR은 모델이 언어 하나만 받으므로 처음·중간·끝 1분씩�
 응답을 저장한 뒤 `add_speakers(audio, words, options)`를 파일 전체에 한 번 호출합니다. 돌려주는 `words`와
 `overlaps`, `speaker_limit_reached`를 `adapters.assemble`에 넘기면 화자와 `[겹침]`이 같은 배치로 들어갑니다. 설치는 `scr local setup diarize`
 (ASR 모델 없음)입니다.
+
+## 작업 프로세스 종료
+
+전사·화자 분리 작업 프로세스는 `scr`가 SIGTERM이나 SIGHUP을 받으면 함께 종료합니다. 신호 처리기는 주 스레드에서만
+설정할 수 있으므로, 병렬 재생목록 처리처럼 다른 스레드에서 실행 중일 때 `scr` 프로세스에만 신호를 보내면 작업
+프로세스는 끝까지 실행됩니다. 터미널의 Ctrl-C는 프로세스 그룹 전체에 전달됩니다.

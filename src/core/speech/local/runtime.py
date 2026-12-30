@@ -137,6 +137,8 @@ def worker_limit(options, audio):
 def _wait(child, name, timeout):
     """Wait for the worker, and take it down with us if we are stopped or it takes too long."""
     previous = {}
+    # Signal handlers can be set on the main thread only. Off it (parallel playlist runs), a SIGTERM or SIGHUP sent
+    # to this process alone leaves the worker running until it finishes; Ctrl-C reaches the whole process group.
 
     def stopped(signum, frame):
         raise SystemExit(128 + signum)
@@ -309,13 +311,14 @@ def _setup_diarize(source_directory):
         staged.rename(target)
         stamp.write_text(content, encoding='utf-8')
         return {'model': str(target)}
-    stamp.unlink(missing_ok=True)
     try:
         _snapshot(python, DIARIZATION_CHECKPOINT, DIARIZATION_REVISION)
     except subprocess.CalledProcessError:
         raise LocalRuntimeError(
             f'Could not download {DIARIZATION_CHECKPOINT}. It is gated: accept its terms on Hugging Face and set '
             'HF_TOKEN for this command, or pass --from <directory> with a copy you already have.') from None
+    # Only now: a failed download leaves a copied model and its record as they were.
+    stamp.unlink(missing_ok=True)
     return {'model': str(hub() / ('models--' + DIARIZATION_CHECKPOINT.replace('/', '--'))
                          / 'snapshots' / DIARIZATION_REVISION)}
 
