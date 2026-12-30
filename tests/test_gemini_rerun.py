@@ -9,7 +9,7 @@ from src.core.speech.adapters import ASRResponseError,policy,single_request
 from src.core.speech.local import diarization,runtime
 
 LOCAL={'gemini':{'diarizer':'local'}}
-COMMUNITY={'gemini':{'diarizer':'local'},'local':{'diarizer':'community-1'}}
+OTHER={'gemini':{'diarizer':'local'},'local':{'diarizer':'nemotron-3'}}
 
 
 class Requests(T.Case):
@@ -191,9 +191,9 @@ class CliSpeakerTests(Cli):
 
     def test_another_local_diarizer_reruns_only_the_speaker_step(self):
         self.options={'provider_options':LOCAL};self.run_cli()
-        self.options={'provider_options':COMMUNITY};self.run_cli()
+        self.options={'provider_options':OTHER};self.run_cli()
         self.run_cli()                                             # nothing left to do
-        self.assertEqual((self.creates(),self.runs),(1,['nemotron-3','community-1']))
+        self.assertEqual((self.creates(),self.runs),(1,['community-1','nemotron-3']))
 
     def test_turning_speakers_off_and_to_local_needs_no_request(self):
         self.run_cli();self.assertIn('화자',self.saved()[0])
@@ -248,7 +248,7 @@ class OverwriteTests(Cli):
         self.edit(out/'meeting.txt','my first note')
         self.edit(out/'meeting_diarization.json',' ')
         evidence=(out/'meeting_diarization.json').read_text(encoding='utf-8')
-        self.options={'provider_options':COMMUNITY};self.run_cli()
+        self.options={'provider_options':OTHER};self.run_cli()
         self.assertTrue(any('my first note' in text for text in self.everything(out)))
         self.assertIn(evidence,self.everything(out))
 
@@ -303,7 +303,7 @@ class NotionTests(Cli):
     def test_a_job_left_partial_stays_quiet_too(self):
         self.options={'provider_options':LOCAL};self.run_cli()
         self.TURNS={**self.TURNS,'channels':2,'channels_used':2}
-        self.options={'provider_options':COMMUNITY}
+        self.options={'provider_options':OTHER}
         for _ in range(3):self.run_cli()
         self.assertEqual((self.saved()[2],self.calls()),('partial',(1,1,0)))
 
@@ -410,15 +410,15 @@ class SurvivorTests(unittest.TestCase):
             root=Path(temporary);source=root/'model';source.mkdir();(source/'config.yaml').write_text('a')
             with patch.dict('os.environ',{'OPEN_SCRIBE_LOCAL_HOME':str(root/'home')}), \
                  patch.object(runtime,'_python_environment',return_value='py'),contextlib.redirect_stdout(io.StringIO()):
-                runtime.setup(runtime.PYANNOTE,source_directory=str(source))
+                runtime.setup(runtime.DIARIZE,source_directory=str(source))
                 with patch.object(runtime,'_snapshot',side_effect=subprocess.CalledProcessError(1,'fetch')), \
                      self.assertRaises(runtime.LocalRuntimeError):
-                    runtime.setup(runtime.PYANNOTE)
-                runtime.ready(runtime.PYANNOTE)
+                    runtime.setup(runtime.DIARIZE)
+                runtime.ready(runtime.DIARIZE)
                 # A successful one replaces it: the copy's checksum no longer describes the model in use.
-                with patch.object(runtime,'_snapshot'):runtime.setup(runtime.PYANNOTE)
+                with patch.object(runtime,'_snapshot'):runtime.setup(runtime.DIARIZE)
                 self.assertEqual(list((root/'home').rglob('model.sha256')),[])
-                runtime.ready(runtime.PYANNOTE)
+                runtime.ready(runtime.DIARIZE)
 
 
 if __name__=='__main__':unittest.main()

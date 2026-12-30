@@ -336,7 +336,7 @@ def whispermlx(work, args):
 def diar(work, args):
     from src.core.speech.local import runtime
     from src.core.speech.local.diarization import DEFAULTS as DIARIZATION_DEFAULTS
-    setup = runtime.ready(runtime.PYANNOTE)
+    setup = runtime.ready(runtime.DIARIZE)
     options = {**DIARIZATION_DEFAULTS, 'device': args.device, 'segmentation_step': args.segmentation_step,
                'segmentation_batch_size': args.batch_size, 'embedding_batch_size': args.batch_size}
     for meeting in MEETINGS[args.set]:
@@ -344,7 +344,7 @@ def diar(work, args):
         speakers = len({line.split()[7] for line in (work / 'ami' / (meeting + '.rttm')).read_text().splitlines()})
         hints = {'num_speakers': speakers} if args.oracle_speakers else {}
         label = f'diar-{meeting}-{args.device}-{args.segmentation_step}-{args.batch_size}-{int(args.oracle_speakers)}'
-        result, cost = measured(runtime.command(runtime.PYANNOTE, 'pyannote.py'),
+        result, cost = measured(runtime.command(runtime.DIARIZE, 'pyannote.py'),
                                 {'audio': str(audio), **options, **hints, 'model': setup['model']}, work, label)
         record(work, {'kind': 'diar', 'system': 'pyannote community-1', 'set': args.set, 'meeting': meeting,
                       'device': args.device, 'segmentation_step': args.segmentation_step,
@@ -381,8 +381,8 @@ def nemotron(work, args):
     from src.core.speech.local import runtime
     from src.core.speech.local.engines import NEMOTRON_CHECKPOINT, NEMOTRON_REVISION
     if args.action == 'nemotron':
-        runtime.ready(runtime.DIARIZE)
-        argv = runtime.command(runtime.DIARIZE, 'nemotron.py')
+        runtime.ready(runtime.NEMOTRON)
+        argv = runtime.command(runtime.NEMOTRON, 'nemotron.py')
         system, device, checkpoint, revision = 'Nemotron 3 (MLX)', 'mlx', NEMOTRON_CHECKPOINT, NEMOTRON_REVISION
     else:
         argv = ['uv', 'run', '-q', '--no-project', '--python', '3.12', '--with', f'transformers=={TRANSFORMERS}',

@@ -113,7 +113,7 @@ class RequestTests(unittest.TestCase):
 
     def worker(self, name, argv, request, timeout=None):
         self.calls.append((name, request))
-        if name in (runtime.DIARIZE, runtime.PYANNOTE):
+        if name in (runtime.DIARIZE, runtime.NEMOTRON):
             return {'turns': [turn('SPEAKER_00', 0.0, 1.0), turn('SPEAKER_01', 1.0, 2.0)]}
         return {'text': ' 안녕하세요. 반갑습니다.', 'language': 'ko',
                 'words': [word(' 안녕하세요.', 0.0, 0.9), word(' 반갑습니다.', 1.1, 1.9)]}
@@ -138,7 +138,7 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(str(result), '[00:00] 화자 1: 안녕하세요.\n[00:01] 화자 2: 반갑습니다.')
         self.assertEqual([name for name, _ in self.calls], ['whisper-large-v3-turbo', 'diarize'])
         self.assertEqual(self.calls[0][1]['language'], 'ko')
-        self.assertIn('checkpoint', self.calls[1][1])
+        self.assertEqual(self.calls[1][1]['model'], '/models/diarize')
 
     def test_without_diarization_no_diarizer_runs(self):
         result = self.request(diarize=False)
@@ -153,10 +153,13 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)     # speakers are not part of the recogniser's result
 
     def test_the_other_diarizer_is_selectable_and_takes_a_speaker_count(self):
-        self.request({'provider_options': {'local': {'diarizer': 'community-1', 'num_speakers': 2}}})
+        self.request({'provider_options': {'local': {'num_speakers': 2}}})
         name, request = self.calls[-1]
-        self.assertEqual(name, 'diarize-community-1')
-        self.assertEqual((request['num_speakers'], request['model']), (2, '/models/diarize'))
+        self.assertEqual((name, request['num_speakers']), ('diarize', 2))
+        self.request({'provider_options': {'local': {'diarizer': 'nemotron-3'}}})
+        name, request = self.calls[-1]
+        self.assertEqual(name, 'diarize-nemotron-3')
+        self.assertIn('checkpoint', request)
 
     def test_a_full_set_of_speaker_channels_is_reported(self):
         original = self.worker
@@ -169,7 +172,7 @@ class RequestTests(unittest.TestCase):
         self.assertIn('speaker_limit_reached', [issue['code'] for issue in result.asr_issues])
 
     def test_nemotron_refuses_a_speaker_count_and_unknown_names_are_refused(self):
-        for settings, message in (({'num_speakers': 3}, 'speaker-count'), ({'diarizer': 'nemo'}, 'unknown diarizer')):
+        for settings, message in (({'diarizer': 'nemotron-3', 'num_speakers': 3}, 'speaker-count'), ({'diarizer': 'nemo'}, 'unknown diarizer')):
             with self.assertRaisesRegex(ValueError, message):
                 self.request({'provider_options': {'local': settings}})
         self.assertEqual(self.calls, [])

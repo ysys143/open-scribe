@@ -7,16 +7,16 @@ from src.core.speech.adapters import ASRResponseError
 from src.core.speech.local import chunks,diarization,runtime
 
 ENGINE='local/whisper-large-v3-turbo'
-COMMUNITY={'provider_options':{'local':{'diarizer':'community-1'}}}
+OTHER={'provider_options':{'local':{'diarizer':'nemotron-3'}}}
 
 
-class LocalRerunTests(Cli):
+class LocalCli(Cli):
     engine=ENGINE
 
     def setUp(self):
         super().setUp()
         self.recognised=[]
-        for patcher in (patch.object(runtime,'ready',return_value={}),patch.object(runtime,'run_worker',self.worker),
+        for patcher in (patch.object(runtime,'ready',return_value={'model':'m'}),patch.object(runtime,'run_worker',self.worker),
                         patch.object(runtime,'worker_limit',return_value=7),patch.object(diarization,'decode_audio'),
                         patch.object(chunks,'quiet_chunks',return_value=[])):
             patcher.start();self.addCleanup(patcher.stop)
@@ -30,6 +30,8 @@ class LocalRerunTests(Cli):
         with sqlite3.connect(self.config.DB_PATH) as db:
             return db.execute('SELECT status,transcription_completed FROM transcription_jobs').fetchone()
 
+
+class LocalRerunTests(LocalCli):
     def test_a_failed_speaker_step_keeps_the_transcript_and_a_rerun_repeats_only_it(self):
         self.found=RuntimeError('diarizer died')
         with self.assertRaisesRegex(ASRResponseError,'diarizer died.*transcript is saved.*run the same command again'):
@@ -49,22 +51,22 @@ class LocalRerunTests(Cli):
 
     def test_changing_the_diarizer_or_turning_it_off_does_not_recognise_again(self):
         self.run_cli()
-        for options in (COMMUNITY,{'provider_options':None,'diarize':False},
+        for options in (OTHER,{'provider_options':None,'diarize':False},
                         {'provider_options':{'local':{'overlap_min_seconds':1.0}}}):
             self.options=options;self.run_cli()
             self.assertEqual(self.status()[0],'completed')
         self.run_cli()                                              # nothing changed: nothing to do
-        self.assertEqual((len(self.recognised),self.runs),(1,['nemotron-3','community-1','nemotron-3']))
+        self.assertEqual((len(self.recognised),self.runs),(1,['community-1','nemotron-3','community-1']))
         self.assertIn('화자 2',self.saved()[0])
 
     def test_the_language_of_the_saved_transcript_is_kept_when_only_speakers_change(self):
         self.run_cli('--language','ko')
-        self.options=COMMUNITY;self.run_cli()
+        self.options=OTHER;self.run_cli()
         self.assertEqual((self.recognised,self.saved()[1]['language']),(['ko'],'ko'))
 
     def test_another_engine_build_is_not_run_unasked_for_a_speaker_change(self):
         self.run_cli();before=self.saved()[0]
-        self.options=COMMUNITY
+        self.options=OTHER
         with patch.object(runtime,'result_fingerprint',return_value='updated'):said=self.run_cli()
         self.assertIn('--force',said)
         self.assertEqual((len(self.recognised),self.saved()[0],self.status()[0]),(1,before,'completed'))

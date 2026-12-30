@@ -21,8 +21,8 @@ from src.core.speech.local.engines import (DIARIZATION_CHECKPOINT, DIARIZATION_R
 
 HERE = Path(__file__).resolve().parent
 PYTHON_VERSION = '3.12'
-DIARIZE = 'diarize'                          # the default diarizer (Nemotron 3); no ASR model
-PYANNOTE = 'diarize-community-1'             # the other diarizer
+DIARIZE = 'diarize'                          # the default diarizer (pyannote community-1); no ASR model
+NEMOTRON = 'diarize-nemotron-3'              # the other diarizer: fast, at most eight speakers
 # Environments that hold Python packages; tinyasr is a Rust library and apple a Swift program.
 PYTHON_RUNTIMES = ('whisper', 'mlx-audio', 'pyannote')
 
@@ -44,9 +44,9 @@ def setup_command(name):
 
 
 def _runtime_of(name):
-    if name == DIARIZE:
+    if name == NEMOTRON:
         return 'mlx-audio'
-    return 'pyannote' if name == PYANNOTE else ENGINES['local/' + name].runtime
+    return 'pyannote' if name == DIARIZE else ENGINES['local/' + name].runtime
 
 
 def fingerprint(name):
@@ -57,9 +57,9 @@ def fingerprint(name):
         parts.append((HERE / 'requirements' / (runtime + '.txt')).read_text(encoding='utf-8'))
     if runtime == 'apple':
         parts.append((HERE / 'workers/apple.swift').read_text(encoding='utf-8'))
-    if name == DIARIZE:
+    if name == NEMOTRON:
         parts.append(NEMOTRON_REVISION)
-    elif name == PYANNOTE:
+    elif name == DIARIZE:
         parts.append(DIARIZATION_REVISION)
         # A copied model (--from) is told apart by its content.
         copied = root() / 'pyannote' / 'model.sha256'
@@ -73,9 +73,9 @@ def fingerprint(name):
 
 def worker_sources(name):
     """The code that turns audio into a result."""
-    if name == DIARIZE:
+    if name == NEMOTRON:
         script = 'nemotron.py'
-    elif name == PYANNOTE:
+    elif name == DIARIZE:
         script = 'pyannote.py'
     else:
         script = ENGINES['local/' + name].worker
@@ -307,7 +307,7 @@ def _setup_diarize(source_directory):
         except BaseException:
             shutil.rmtree(staged, ignore_errors=True)
             raise
-        marker(PYANNOTE).unlink(missing_ok=True)
+        marker(DIARIZE).unlink(missing_ok=True)
         shutil.rmtree(target, ignore_errors=True)
         staged.rename(target)
         stamp.write_text(content, encoding='utf-8')
@@ -316,8 +316,14 @@ def _setup_diarize(source_directory):
         _snapshot(python, DIARIZATION_CHECKPOINT, DIARIZATION_REVISION)
     except subprocess.CalledProcessError:
         raise LocalRuntimeError(
-            f'Could not download {DIARIZATION_CHECKPOINT}. It is gated: accept its terms on Hugging Face and set '
-            'HF_TOKEN for this command, or pass --from <directory> with a copy you already have.') from None
+            f'Could not download {DIARIZATION_CHECKPOINT} (the error is above); nothing was marked ready.\n'
+            'The model is gated. Once:\n'
+            f'  1. Sign in at https://huggingface.co/{DIARIZATION_CHECKPOINT} and accept its terms.\n'
+            '  2. Create a read token at https://huggingface.co/settings/tokens.\n'
+            f'  3. With that token in the environment variable HF_TOKEN, run: {setup_command(DIARIZE)}\n'
+            f'With a copy of the model already on disk: {setup_command(DIARIZE)} --from <directory>\n'
+            f'Or use Nemotron 3 (at most 8 speakers): {setup_command(NEMOTRON)}, and set '
+            'stages.asr.options.provider_options.local.diarizer to nemotron-3.') from None
     # Only now: a failed download leaves a copied model and its record as they were.
     stamp.unlink(missing_ok=True)
     return {'model': str(hub() / ('models--' + DIARIZATION_CHECKPOINT.replace('/', '--'))
@@ -325,9 +331,9 @@ def _setup_diarize(source_directory):
 
 
 def setup(name, languages=(), source_directory=None):
-    if name == PYANNOTE:
+    if name == DIARIZE:
         record = _setup_diarize(source_directory)
-    elif name == DIARIZE:
+    elif name == NEMOTRON:
         _snapshot(_python_environment(_runtime_of(name)), NEMOTRON_CHECKPOINT, NEMOTRON_REVISION)
         record = {}
     else:

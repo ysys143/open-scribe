@@ -30,14 +30,14 @@ from src.core.speech.local.merge import assign_speakers
 from src.core.speech.overlap import overlap_intervals
 
 # Measured choices; see docs/local-engines.md. stages.asr.options.provider_options.local overrides them.
-DEFAULTS = {'diarizer': 'nemotron-3', 'overlap_min_seconds': 2.0, 'overlap_merge_gap': 0.5,
-            # Used by community-1 only.
+DEFAULTS = {'diarizer': 'community-1', 'overlap_min_seconds': 2.0, 'overlap_merge_gap': 0.5,
+            # Used by community-1 only. See docs/local-engines.md for why it is the default.
             'device': 'mps', 'segmentation_step': 0.2, 'segmentation_batch_size': 8, 'embedding_batch_size': 8}
 SPEAKER_HINTS = ('num_speakers', 'min_speakers', 'max_speakers')
 # Diarizer name: (runtime that `local setup` prepares, worker file, revision, settings that reach the worker).
 DIARIZERS = {
-    'nemotron-3': (runtime.DIARIZE, 'nemotron.py', NEMOTRON_REVISION, ()),
-    'community-1': (runtime.PYANNOTE, 'pyannote.py', DIARIZATION_REVISION,
+    'nemotron-3': (runtime.NEMOTRON, 'nemotron.py', NEMOTRON_REVISION, ()),
+    'community-1': (runtime.DIARIZE, 'pyannote.py', DIARIZATION_REVISION,
                     ('device', 'segmentation_step', 'segmentation_batch_size', 'embedding_batch_size')
                     + SPEAKER_HINTS),
 }
@@ -57,7 +57,16 @@ def check_diarization(options=None):
     chosen = diarization_options(options)
     if not shutil.which('ffmpeg'):
         raise runtime.LocalRuntimeError('ffmpeg is required for local diarization')
-    runtime.ready(DIARIZERS[chosen['diarizer']][0])
+    try:
+        runtime.ready(DIARIZERS[chosen['diarizer']][0])
+    except runtime.LocalRuntimeError as error:
+        if chosen['diarizer'] != DEFAULTS['diarizer']:
+            raise
+        # Both ways out: nothing switches to the other diarizer on its own.
+        raise runtime.LocalRuntimeError(
+            f'{error} (community-1, the default, is gated on Hugging Face), or set '
+            'stages.asr.options.provider_options.local.diarizer to nemotron-3 '
+            f'({runtime.setup_command(runtime.NEMOTRON)}; at most 8 speakers)') from None
     return chosen
 
 
@@ -84,6 +93,9 @@ def _worker_result(audio, chosen, options):
 def diarize(audio, options=None, cache_dir=None, refresh=False):
     """The diarizer's turns for a whole recording, saved under cache_dir for the next run."""
     chosen = check_diarization(options)
+    if chosen['diarizer'] == 'nemotron-3':
+        print('[WARN] nemotron-3 separates at most 8 speakers and merges any others into these; choose it only for '
+              'recordings known to have few.', flush=True)
     name, _, revision, keys = DIARIZERS[chosen['diarizer']]
     identity = {'audio_sha256': file_sha(audio), 'diarizer': chosen['diarizer'], 'revision': revision,
                 'settings': {key: chosen[key] for key in keys if key in chosen},

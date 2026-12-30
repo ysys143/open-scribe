@@ -408,7 +408,10 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         made = saved_status(existing_job,'speakers')
         if made:
             from src.core.providers.models import stage
-            respeaker = made != gemini.speaker_setting(stage('asr').get('options',{}),args.engine)
+            respeaker, former = gemini.speakers_changed(made,stage('asr').get('options',{}),args.engine)
+            if former:
+                print(f'\n[INFO] 이 작업의 화자는 {former[0]}로 나눴고 지금 기본값은 {former[1]}입니다. 다시 나누려면 '
+                      'stages.asr.options.provider_options.local.diarizer를 지정하세요 (저장한 전사를 씁니다).')
             if respeaker:
                 print('\n[INFO] 화자 설정이 바뀌어 저장된 전사 응답으로 화자 단계만 다시 합니다 (요약은 다시 만들지 않습니다)')
 

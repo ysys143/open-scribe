@@ -333,8 +333,8 @@ class ModelCopyTests(Folder):
         source.mkdir(exist_ok=True)
         (source / 'config.yaml').write_text(text)
         with contextlib.redirect_stdout(io.StringIO()):
-            runtime.setup(runtime.PYANNOTE, source_directory=str(source))
-        return runtime.ready(runtime.PYANNOTE)
+            runtime.setup(runtime.DIARIZE, source_directory=str(source))
+        return runtime.ready(runtime.DIARIZE)
 
     def test_another_model_is_another_fingerprint(self):
         first = self.install('A')['fingerprint']
@@ -348,7 +348,7 @@ class ModelCopyTests(Folder):
             raise OSError('disk full')
         with patch.object(runtime.shutil, 'copytree', partial), self.assertRaises(OSError):
             self.install('B')
-        model = Path(runtime.ready(runtime.PYANNOTE)['model'])
+        model = Path(runtime.ready(runtime.DIARIZE)['model'])
         self.assertEqual((model / 'config.yaml').read_text(), 'A')
 
 
@@ -466,7 +466,7 @@ class IdentityTests(Folder):
     def test_text_without_word_times_is_an_error(self):
         source = self.root / 'a.wav'
         source.write_bytes(b'x')
-        with patch.object(runtime, 'ready', return_value={}), patch.object(diarization, 'decode_audio'), \
+        with patch.object(runtime, 'ready', return_value={'model': 'm'}), patch.object(diarization, 'decode_audio'), \
              patch.object(chunks, 'quiet_chunks', return_value=[]), \
              patch.object(runtime, 'worker_limit', return_value=10), \
              patch.object(runtime, 'run_worker', return_value={'text': 'hello', 'words': []}), \
@@ -490,7 +490,7 @@ class RequestFlowTests(Folder):
 
     def request(self, **extra):
         config = type('Config', (), {'TRANSCRIPT_PATH': self.root / 'out'})
-        with patch.object(runtime, 'ready', return_value={}), patch.object(runtime, 'run_worker', self.worker), \
+        with patch.object(runtime, 'ready', return_value={'model': 'm'}), patch.object(runtime, 'run_worker', self.worker), \
              patch.object(diarization, 'decode_audio'), patch.object(chunks, 'quiet_chunks', return_value=[]), \
              patch.object(runtime, 'worker_limit', return_value=77), \
              patch.object(diarization, 'load_settings', return_value={'paths': {'transcript': str(self.root / 'o')}}), \

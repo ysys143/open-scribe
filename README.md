@@ -67,12 +67,19 @@ bash scripts/install.sh --venv /path/to/venv
 | `local/cohere-transcribe-2-nano` | `scr local setup cohere-transcribe-2-nano` | 위와 같음 | 필수 |
 
 ```sh
-scr local setup diarize          # 화자 분리만(Nemotron 3 Diarization, 0.2 GB). ASR 모델은 받지 않습니다
+scr local setup diarize          # 화자 분리(pyannote community-1, 게이트 모델. 아래 순서). ASR 모델은 받지 않습니다
 scr local status                 # 준비 상태와 저장 위치
 scr meeting.m4a --engine local/whisper-large-v3-turbo --language ko
 ```
 
-- 화자 분리는 기본으로 켜집니다. `scr local setup diarize`를 하지 않았다면 `stages.asr.options.diarize`를 `false`로 두세요.
+처음 한 번, 화자 분리 모델을 받는 순서입니다.
+
+1. https://huggingface.co/pyannote/speaker-diarization-community-1 에 로그인해 약관에 동의합니다.
+2. https://huggingface.co/settings/tokens 에서 읽기 토큰을 만듭니다.
+3. 토큰을 환경 변수 `HF_TOKEN`에 둔 상태로 `scr local setup diarize`를 실행합니다(이미 받은 디렉터리가 있으면 `--from`).
+4. 쓸 ASR 엔진을 `scr local setup <이름>`으로 설치합니다.
+
+- 화자 분리는 기본으로 켜집니다. 화자 분리 모델을 설치하지 않았다면 `stages.asr.options.diarize`를 `false`로 두세요.
 - `settings.json`에서는 `stages.asr.model`에 같은 이름을 적고 `provider`는 `auto`(또는 `local`)로 둡니다.
 - 필요한 도구: `uv`, `ffmpeg`, TinyASR은 `git`·`cargo`, Apple Speech는 macOS 26과 `swiftc`.
 - 설치와 다운로드는 `local setup`에서만 합니다. 전사 중에는 오프라인으로 실행하고, 준비가 안 되었거나 지원하지 않는 언어면
@@ -88,18 +95,20 @@ scr meeting.m4a --engine local/whisper-large-v3-turbo --language ko
 - 저장 위치는 `<paths.data>/local`이며 `OPEN_SCRIBE_LOCAL_HOME`으로 바꿉니다. 지우면 설치가 모두 사라집니다.
 ### 화자 분리와 `[겹침]`
 
-- 기본은 Nemotron 3 Diarization(OpenMDW-1.1)입니다. **화자가 8명을 넘으면 오류 없이 섞입니다.** 8채널이 모두 쓰이면
-  경고하고 작업에 확인 필요 항목을 남깁니다.
-- 9명 이상이거나 화자 수를 지정하려면 pyannote community-1을 씁니다.
-  `scr local setup diarize-community-1`은 게이트 모델이라 약관 동의 뒤 `HF_TOKEN`이 필요합니다
-  (이미 받은 디렉터리가 있으면 `--from`). `settings.json`:
+- 기본은 pyannote community-1입니다(`scr local setup diarize`, 게이트 모델). 화자 수를 지정할 수 있습니다.
+- Nemotron 3 Diarization(OpenMDW-1.1)은 **화자가 적다고 아는 녹음에만** 쓰세요. 8명까지만 나누고 넘으면 오류 없이
+  섞입니다. 33명이 발언한 2시간 8분 한국어 회의에서 8명만 찾아 단어의 58%에 다른 화자를 붙였고, community-1은
+  32명을 찾아 1.9%였습니다(인식기 8종 평균,
+  [측정 문서](docs/research/2026-12/long-korean-meeting-comparison.md)). 4명짜리 음성에서는 Nemotron이 1~2%p 낫고
+  훨씬 빠릅니다(그 회의에서 12초 대 137초). 설치는 `scr local setup diarize-nemotron-3`, `settings.json`은:
 
   ```json
-  "provider_options": {"local": {"diarizer": "community-1", "num_speakers": 12}}
+  "provider_options": {"local": {"diarizer": "nemotron-3"}}
   ```
 
-  같은 자리에서 `min_speakers`, `max_speakers`, `device`, `segmentation_step`, `segmentation_batch_size`,
-  `embedding_batch_size`, `overlap_min_seconds`, `overlap_merge_gap`을 바꿀 수 있습니다.
+- community-1에는 `num_speakers`, `min_speakers`, `max_speakers`, `device`, `segmentation_step`,
+  `segmentation_batch_size`, `embedding_batch_size`를, 두 분리기에는 `overlap_min_seconds`, `overlap_merge_gap`을 같은
+  자리에서 바꿀 수 있습니다. 이미 끝난 작업의 화자는 기본 분리기가 바뀌었다는 이유만으로 다시 나누지 않습니다.
 - 두 명 이상이 동시에 말한 지점에는 `[겹침]`을 넣습니다. 겹친 말은 보통 한 사람 것만 전사되므로 빠진 말이 있을 수
   있다는 표시입니다(측정에서 겹침 안의 단어는 48~72%, 밖은 12~34%가 누락·치환). 2초 미만 겹침은 표시하지 않고(`overlap_min_seconds`),
   전사된 단어가 없는 겹침도 시각에 맞춰 표시합니다. 구간과 화자는 `<제목>_diarization.json`의 `overlaps`에

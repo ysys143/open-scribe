@@ -31,7 +31,7 @@ class DiarizationOnlyTests(unittest.TestCase):
                                       {'start': 1.5, 'end': 3, 'speaker': 'SPEAKER_01'}]}
 
     def add(self, **extra):
-        with patch.object(runtime, 'ready', return_value={}), patch.object(runtime, 'run_worker', self.worker), \
+        with patch.object(runtime, 'ready', return_value={'model': 'm'}), patch.object(runtime, 'run_worker', self.worker), \
              patch.object(diarization, 'decode_audio'), \
              patch.object(diarization.shutil, 'which', return_value='/usr/bin/ffmpeg'), \
              contextlib.redirect_stdout(io.StringIO()):
@@ -75,10 +75,10 @@ class DiarizationOnlyTests(unittest.TestCase):
         with patch.dict('os.environ', {'OPEN_SCRIBE_LOCAL_HOME': str(self.root / 'empty')}), \
              patch.object(diarization.shutil, 'which', return_value='/usr/bin/ffmpeg'), \
              patch('subprocess.run') as run:
-            with self.assertRaisesRegex(runtime.LocalRuntimeError, r'scr local setup diarize$'):
+            with self.assertRaisesRegex(runtime.LocalRuntimeError, r'scr local setup diarize .*nemotron-3'):
                 diarization.check_diarization()
-            with self.assertRaisesRegex(runtime.LocalRuntimeError, 'scr local setup diarize-community-1'):
-                diarization.check_diarization({'provider_options': {'local': {'diarizer': 'community-1'}}})
+            with self.assertRaisesRegex(runtime.LocalRuntimeError, 'scr local setup diarize-nemotron-3$'):
+                diarization.check_diarization({'provider_options': {'local': {'diarizer': 'nemotron-3'}}})
         run.assert_not_called()
 
 

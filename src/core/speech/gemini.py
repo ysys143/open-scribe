@@ -116,6 +116,25 @@ def speaker_setting(options,model=None):
     return 'local '+json.dumps(diarization_options(options),sort_keys=True)
 
 
+def speakers_changed(recorded,options,model=None):
+    """(do the speaker step again, (former, current) diarizer to tell the user about).
+
+    A job whose speakers were made by an earlier default is not redone only because the default moved.
+    """
+    current=speaker_setting(options,model)
+    if recorded==current:return False,None
+    providers=options.get('provider_options') or {}
+    chosen=providers.get('local') or {}
+    if 'diarizer' not in chosen and current.startswith('local ') and recorded.startswith('local '):
+        former=json.loads(recorded[6:]).get('diarizer');now=json.loads(current[6:])['diarizer']
+        if former!=now:
+            as_before={**options,'provider_options':{**providers,'local':{**chosen,'diarizer':former}}}
+            try:unchanged=speaker_setting(as_before,model)==recorded
+            except ValueError:unchanged=False
+            if unchanged:return False,(former,now)
+    return True,None
+
+
 def record_run(folder,options,made,model=None):
     write_json(Path(folder)/RUN,{'setting':speaker_setting(options,model),'made':made})
 

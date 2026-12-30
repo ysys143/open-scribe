@@ -141,7 +141,7 @@ class AdapterTests(Folder):
             return {'text':'첫 '+marked+' 끝','language':'ko','failed_segments':RECORDS,
                     'words':[{'word':'첫','start':1,'end':2},{'word':marked,'start':35.0,'end':70.0},
                              {'word':'끝','start':71,'end':72}]}
-        with patch.object(runtime,'ready',return_value={}),patch.object(runtime,'run_worker',worker), \
+        with patch.object(runtime,'ready',return_value={'model':'m'}),patch.object(runtime,'run_worker',worker), \
              patch.object(diarization,'decode_audio'),patch.object(chunks,'quiet_chunks',return_value=[]), \
              patch.object(runtime,'worker_limit',return_value=7), \
              patch.object(diarization,'load_settings',return_value={'paths':{'transcript':str(self.root/'o')}}), \
