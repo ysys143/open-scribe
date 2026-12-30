@@ -15,7 +15,7 @@ MAX_OPEN_SECONDS=60
 PARAGRAPH_SECONDS=30
 INTERJECTION_MAX_CHARS=10
 TRANSLATION_PREFIX='  → '
-CONTROL_TOKEN=re.compile(r'<[a-z_]+>\Z',re.I)
+CONTROL_TOKEN=re.compile(r'<[A-Za-z_]+>\Z')
 
 
 def ends_sentence(word,following=''):
@@ -75,7 +75,8 @@ def _units(items):
     for source,translation,same in blocks:
         runs=[{'speaker':run[0]['speaker'],'tokens':run,'translation':'','same':same} for run in _speaker_runs(source)]
         first=len(spoken)
-        if not same:spoken.extend(runs)
+        # A run of spacing alone becomes no sentence, so it cannot hold a translation.
+        if not same:spoken.extend(r for r in runs if any(t['text'].strip() for t in r['tokens']))
         cursor=len(spoken);pieces={};orphaned=''
         # A translation trails its source, so pair from the end: latest words first.
         for run in reversed(_speaker_runs(translation)):
@@ -136,7 +137,7 @@ def sentences(tokens):
     for unit in units:
         if unit.get('orphan'):
             close()
-            previous=done[-1] if done else {'start':None,'end':None}
+            previous=done[-1] if done else {'start':0,'end':0}
             done.append({'speaker':None,'start':previous['start'],'end':previous['end'],'src':'','tgt':unit['translation'].strip()})
             continue
         if open_ and open_['speaker']!=unit['speaker']:close()
