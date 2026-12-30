@@ -254,17 +254,16 @@ def prepare(model,options,diarize,duration,root):
     return GeminiAdapter(Path(root)/'pending.json',diarize and not local)
 
 
-def finish_pending(result,path,model,options,discard=False):
-    """Wait for a job with Gemini's labels that an earlier run left unfinished: it has the words, and is paid for.
+def finish_pending(adapter,result,path,model,options,discard=False):
+    """Wait for a request with the service's labels that an earlier run left unfinished: it has the words.
 
-    `result` is where its response belongs. A job of unknown outcome raises, as it does for the run that made it.
+    For the Gemini and Daglo file adapters. `adapter` holds that request's state and `result` is where its
+    response belongs. A request of unknown outcome raises, as it does for the run that made it.
     """
-    state=result.parent/'pending.json'
-    if result.is_file() or not state.is_file():return
-    adapter=GeminiAdapter(state,True)
+    if result.is_file():return
     if discard:return adapter.abandon()
-    pending=adapter._pending()
-    if not (pending.get('interaction_id') or pending.get('creating')):return
+    # An upload with no request made yet (Gemini keeps only its file name) has cost nothing.
+    if not set(adapter._pending())-{'file'}:return
     write_json(result,adapter.request(path,model,options,True))
     adapter.finish()
 

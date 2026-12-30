@@ -182,7 +182,8 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         # Only what decides the recognised words; who spoke them is kept and keyed separately.
         identity={'language':language,'local':adapter_for(provider).identity(model,options)}
     elif provider=='gemini':
-        from src.core.speech.gemini import cache_identity,speakers_for
+        from src.core.speech import gemini
+        from src.core.speech.gemini import cache_identity,speakers_for,FILE_MODEL
         asked,enabled=enabled,speakers_for(model,options,enabled,duration)
         over_limit=asked and not enabled
         identity=cache_identity(model,options,enabled)
@@ -203,20 +204,16 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         adapter=daglo.prepare(options,enabled,duration,source,cache.root);adapter.tidy(cache.root/'0.json')
         if discard_pending:adapter.abandon()
     else:adapter=adapter_for(provider)
-    if provider=='gemini':
+    if (provider=='daglo' or provider=='gemini' and model==FILE_MODEL) and identity.get('speakers')!='builtin' \
+            and not refresh and not cache.has(0):
+        # A response with the service's labels has the same words: it serves a run that does not use them.
         from src.core.speech import gemini
-        if model==gemini.FILE_MODEL and identity.get('speakers')!='builtin' and not refresh and not cache.has(0):
-            # A response with Gemini's labels has the same words: it serves a run that does not use them.
-            labelled=Checkpoint.locate(config.TRANSCRIPT_PATH,source,{**contract,'options':{**identity,'speakers':'builtin'}})/'0.json'
-            gemini.finish_pending(labelled,source,model,options,discard_pending)
-            if labelled.is_file():
-                print('Using the words of the saved Gemini response; nothing is sent',flush=True)
-                cache.write(0,gemini.without_labels(json.loads(labelled.read_text(encoding='utf-8'))))
-    if provider=='daglo' and identity.get('speakers')!='builtin' and not refresh and not cache.has(0):
+        module=daglo if provider=='daglo' else gemini
         labelled=Checkpoint.locate(config.TRANSCRIPT_PATH,source,{**contract,'options':{**identity,'speakers':'builtin'}})/'0.json'
+        gemini.finish_pending(type(adapter)(labelled.parent/'pending.json',True),labelled,source,model,options,discard_pending)
         if labelled.is_file():
-            print('Using the words of the saved Daglo response; nothing is sent',flush=True)
-            cache.write(0,daglo.without_labels(json.loads(labelled.read_text(encoding='utf-8'))))
+            print(f'Using the words of the saved {provider.title()} response; nothing is sent',flush=True)
+            cache.write(0,module.without_labels(json.loads(labelled.read_text(encoding='utf-8'))))
     print('Single request; transcript streaming disabled. ASR progress: '+str(cache.root),flush=True)
     if cache.has(0) and not refresh:raw=cache.read(0)
     else:
