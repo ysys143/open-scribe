@@ -96,4 +96,23 @@ class OverlapTests(unittest.TestCase):
         self.assertIn('  → Good, (화자 2: yes) sure OK.\n',marked)
         self.assertEqual([marked[s['start']:s['end']] for s in moved],[text[s['start']:s['end']] for s in spans])
 
+
+class KeptLocalTests(F.SonioxCli):
+    def test_a_failed_change_of_diarizer_says_the_local_speakers_are_kept_and_repair_agrees(self):
+        self.options=self.LOCAL;self.run_cli();text,record,_=self.saved()
+        self.options=NEMOTRON;self.found=F.BROKEN;said=self.run_cli()
+        self.assertIn(F.NOT_RUN,said);self.assertIn('이전에 이 컴퓨터에서 나눈 화자',said)
+        self.assertNotIn('Soniox가 붙인',said)
+        self.assertEqual(self.saved()[:2],(text,record))
+        repaired,again,_=self.repair()
+        self.assertIn('chunk0/c',repaired)
+        self.assertEqual((again['speakers'],again.get('notes')),(record['speakers'],None))
+
+    def test_an_interrupted_change_followed_by_a_failure_still_keeps_them(self):
+        self.options=self.LOCAL;self.run_cli();text=self.saved()[0]
+        self.options=NEMOTRON;self.found=KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):self.run_cli()
+        self.found=F.BROKEN;said=self.run_cli()
+        self.assertNotIn('Soniox가 붙인',said);self.assertEqual(self.saved()[0],text)
+
 if __name__=='__main__':unittest.main()

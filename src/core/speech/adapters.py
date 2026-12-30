@@ -329,19 +329,28 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     note=None
     # Labels are there to fall back on only in a response that was asked for them.
     asked=provider=='soniox' or provider in ('gemini','daglo') and local_speakers and cache.root==kept
+    # What an earlier run over this same response ended with, when that was this machine's speakers.
+    previous=None
+    if provider in ('gemini','daglo','soniox') and local_speakers:
+        previous=gemini.stored(cache.root,gemini.RUN)
+        if not (previous and previous.get('made')=='local' and gemini.stored(cache.root,gemini.LOCAL_SPEAKERS)):previous=None
     def separate(raw,transcript,made,label=None):
-        """The speakers of this machine beside `raw`, or `raw` with the service's labels and why."""
+        """The speakers of this machine beside `raw`; if it cannot, the earlier ones, or else `raw` with the service's."""
         try:
             found=gemini.add_local_speakers(source,options,cache.root/gemini.LOCAL_SPEAKERS,refresh,transcript)
         except gemini.SpeakerStepError as error:
             if not asked or not has_labels(adapter,raw):raise
+            if previous:
+                return ({**raw,'local_speakers':gemini.stored(cache.root,gemini.LOCAL_SPEAKERS)},
+                        gemini.fallback_note(provider,error.reason,kept=True))
             gemini.record_run(cache.root,options,'fallback',label,error.reason)
             return raw,gemini.fallback_note(provider,error.reason)
         gemini.record_run(cache.root,options,made,label)
         return {**raw,'local_speakers':found},None
     if provider=='gemini' and model==gemini.FILE_MODEL:
         # Recorded before the local step, so that a failure there still says local speakers were wanted.
-        gemini.record_run(cache.root,options,'over_limit' if over_limit else 'off' if not enabled else 'local' if local_speakers else 'builtin')
+        if not previous:
+            gemini.record_run(cache.root,options,'over_limit' if over_limit else 'off' if not enabled else 'local' if local_speakers else 'builtin')
         if local_speakers:raw,note=separate(raw,'Gemini transcript','local')
     if provider=='local':
         from src.core.speech import gemini
@@ -350,7 +359,8 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
             print(f'[{model}] separating speakers',flush=True)
             raw,_=separate(raw,'transcript','local',model)
     if provider in ('daglo','soniox'):
-        gemini.record_run(cache.root,options,'off' if not enabled else 'local' if local_speakers else 'builtin',model)
+        if not previous:
+            gemini.record_run(cache.root,options,'off' if not enabled else 'local' if local_speakers else 'builtin',model)
         if local_speakers:raw,note=separate(raw,f'{gemini.SERVICES[provider]} transcript','local',model)
     result=assemble([(0,raw)],model,adapter,timestamps,enabled)
     if provider in ('gemini','daglo'):result.asr_issues+=adapter.issues(raw)
@@ -375,6 +385,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     if note:
         # Not the setting that was asked for, so that the next run tries the local step again.
         result.speaker_setting='fallback';result.asr_notes=[note]
+        if note.get('kept'):result.speaker_setting=previous['setting'];result.kept_local=True
     result.asr_cache=str(cache.root)
     result.translation_target=options.get('translation_target')
     print(str(result),flush=True)

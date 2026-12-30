@@ -770,8 +770,10 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 return False
 
             # A speaker rerun that fell back brings nothing the saved transcript does not have: leave the files.
-            keep=(respeaker and not unfinished and speakers_made=='fallback'
-                  and (made is None or made in ('builtin','fallback') or made.startswith('local ')))
+            earlier=bool(made and made.startswith('local '))
+            keep=(respeaker and not unfinished
+                  and (earlier and getattr(transcription,'kept_local',False)
+                       or speakers_made=='fallback' and (earlier or made in (None,'builtin','fallback'))))
             if keep:
                 fresh,notes=False,asr_notes
                 load_saved(quiet=True)

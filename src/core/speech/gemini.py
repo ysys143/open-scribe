@@ -110,13 +110,19 @@ class SpeakerStepError(ASRResponseError):
     """The transcript is paid for and saved; only separating the speakers on this machine failed."""
 
 
-def fallback_note(provider,reason):
-    return {'code':FALLBACK,'provider':provider,'reason':reason}
+def fallback_note(provider,reason,kept=False):
+    """`kept`: an earlier result of this machine is what stays, not the service's labels."""
+    note={'code':FALLBACK,'provider':provider,'reason':reason}
+    if kept:note['kept']=True
+    return note
 
 
 def note_text(note):
     """What a note recorded next to a transcript says to the user."""
     if note.get('code')!=FALLBACK:return NOTE_TEXT.get(note.get('code'),note.get('code'))
+    if note.get('kept'):
+        return (f'로컬 화자 분리를 실행하지 못했습니다: {note.get("reason")}\n'
+                '  이전에 이 컴퓨터에서 나눈 화자를 그대로 둡니다. 같은 명령을 --force 없이 다시 실행하면 다시 시도합니다.')
     service=SERVICES.get(note.get('provider'),note.get('provider'))
     doubt=(' 이 표시는 말하는 사람이 많으면 믿기 어렵습니다(33명이 발언한 회의에서 8명만 구분).'
            if note.get('provider')=='soniox' else '')
