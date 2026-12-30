@@ -1,4 +1,5 @@
 """Gemini file and Live engines against local HTTP and WebSocket mocks. No network."""
+from urllib.parse import quote
 from array import array
 import base64,contextlib,io,json,re,socket as sockets,sqlite3,tempfile,threading,time,unittest,wave
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -416,13 +417,13 @@ class LiveTests(Case):
 
 
 SECRET='AIza/se+cret=value'
-ECHOED='denied api_key:'+SECRET+' at ?key=AIza%2Fse%2Bcret%3Dvalue'
+ECHOED='denied api_key:'+SECRET+' at ?key='+quote(SECRET,safe='')
 
 
 class SecretTests(Case):
     """Google error messages can quote the key; it must not reach an exception, the output or the cache."""
     def clean(self,text):
-        for form in (SECRET,'AIza%2Fse%2Bcret%3Dvalue'):self.assertNotIn(form,text)
+        for form in (SECRET,quote(SECRET,safe='')):self.assertNotIn(form,text)
 
     def raised(self,model,server):
         with self.assertRaises(ASRResponseError) as caught:self.run_request(model,server)
