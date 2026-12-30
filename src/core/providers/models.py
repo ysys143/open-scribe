@@ -12,6 +12,8 @@ import httpx
 
 ASR_MODELS=('elevenlabs/scribe-v2','soniox/stt-async-v6','nvidia/nemotron-3.5-transcribe','openai/gpt-transcribe',
             'openai/whisper-1','openai/whisper-large-v3','openai/whisper-large-v3-turbo')
+from src.core.speech.local.engines import LOCAL_MODELS
+ASR_MODELS+=LOCAL_MODELS
 TEXT_MODELS=('openai/gpt-6-luna','anthropic/claude-haiku-5.5','deepseek/deepseek-v4.1-flash')
 
 

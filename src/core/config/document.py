@@ -69,7 +69,7 @@ def validate(data,path):
     check(target is None or isinstance(target,str) and re.fullmatch('[A-Za-z]{2}',target),'stages.asr.options.translation_target')
     options=result['stages']['asr']['options']['provider_options']
     check(options is None or isinstance(options,dict) and all(isinstance(v,dict) for v in options.values()),'stages.asr.options.provider_options')
-    check(result['stages']['asr']['provider'] in ('auto','openrouter','openai','elevenlabs','soniox'),'stages.asr.provider')
+    check(result['stages']['asr']['provider'] in ('auto','openrouter','openai','elevenlabs','soniox','local'),'stages.asr.provider')
     check(result['stages']['asr']['options']['diarize'] is None or type(result['stages']['asr']['options']['diarize']) is bool,'stages.asr.options.diarize')
     check(type(result['stages']['asr']['options']['request_timeout_seconds']) is int and result['stages']['asr']['options']['request_timeout_seconds']>0,'stages.asr.options.request_timeout_seconds')
     for name in ('summary','translate','correct','keywords'):

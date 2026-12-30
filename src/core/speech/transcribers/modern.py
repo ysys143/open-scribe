@@ -20,7 +20,11 @@ class ModernTranscriber(BaseTranscriber):
     def requires_api_key(self):return True
     def is_available(self):
         from src.core.speech.adapters import policy
-        spec,provider,_=policy(self.selected,stage('asr').get('options',{}),stage('asr').get('provider','auto'))
+        preferred=stage('asr').get('provider','auto')
+        if self.selected.startswith('local/') or preferred=='local':preferred='auto'
+        spec,provider,_=policy(self.selected,stage('asr').get('options',{}),preferred)
+        # A missing local runtime is reported by the transcription itself, with the command that fixes it.
+        if provider=='local':return True
         return bool(credential(route(self.selected)[0] if provider=='auto' else provider))
     def transcribe(self,audio_path,stream=False,return_timestamps=False,**kwargs):
         if not self.validate_audio_file(audio_path):raise ValueError('audio file is missing')
@@ -32,7 +36,11 @@ class ModernTranscriber(BaseTranscriber):
         default=opts.pop('translation_target',None)
         target=kwargs.get('translation_target') or default
         if target and self.selected.startswith('soniox/'):opts['translation_target']=target.lower()
-        spec,chosen,enabled=policy(self.selected,opts,settings.get('provider','auto'))
+        if kwargs.get('language'):opts['language']=kwargs['language']
+        # A provider chosen in settings for a hosted model must not block an engine chosen with --engine.
+        preferred=settings.get('provider','auto')
+        if self.selected.startswith('local/') or preferred=='local':preferred='auto'
+        spec,chosen,enabled=policy(self.selected,opts,preferred)
         if spec.diarization=='supported':
             return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
                                   discard_pending=kwargs.get('discard_pending',False))

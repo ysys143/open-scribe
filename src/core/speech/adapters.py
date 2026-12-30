@@ -19,6 +19,7 @@ class ModelSpec:
     default_provider: str='openrouter'
 
 DIARIZING={'elevenlabs/scribe-v2':'elevenlabs','soniox/stt-async-v6':'soniox'}
+DIARIZING.update({m:'local' for m in ASR_MODELS if m.startswith('local/')})
 REGISTRY={m:ModelSpec(m,'supported' if m in DIARIZING else ('unsupported' if 'whisper' in m else 'unverified'), DIARIZING.get(m,'auto')) for m in ASR_MODELS}
 
 class SpeechAdapter:
@@ -77,6 +78,9 @@ class ElevenLabsScribeAdapter(SpeechAdapter):
         except httpx.HTTPError:raise ASRResponseError('ElevenLabs request outcome uncertain; not retried') from None
 
 def adapter_for(provider):
+    if provider=='local':
+        from src.core.speech.local.adapter import LocalAdapter
+        return LocalAdapter()
     if provider=='soniox':
         from src.core.speech.soniox import SonioxAdapter
         return SonioxAdapter()
@@ -94,6 +98,7 @@ def policy(model,options,provider='auto'):
     if model=='elevenlabs/scribe-v2':allowed={'openrouter','elevenlabs'}
     if model=='soniox/stt-async-v6':allowed={'soniox'}
     if model in ('openai/gpt-transcribe','openai/whisper-1'):allowed.add('openai')
+    if model.startswith('local/'):allowed={'local'}
     if provider not in allowed:raise ASRResponseError('Unsupported model/provider binding: '+model+'/'+provider)
     if provider=='elevenlabs' and model!='elevenlabs/scribe-v2':raise ASRResponseError('Model not supported by ElevenLabs adapter')
     return spec,provider,enabled
@@ -103,7 +108,7 @@ def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
     from src.core.speech.labels import label_units,DiarizedText,digest,with_translation
     from src.core.speech.audio import format_timestamp
     from src.core.speech.checkpoint import ASRResult
-    parts=[];turns=[];spans=[];issues=[];position=0
+    parts=[];turns=[];spans=[];issues=[];position=0;overlaps=None
     for index,raw in raws:
         data=adapter.normalize(raw);text=data['text'];offset=index*chunk_seconds
         if not text.strip():
@@ -114,16 +119,25 @@ def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
             labelled=label_units(data,index,offset,timestamps,format_timestamp,speakers=diarize)
             rendered=labelled[0] if labelled else with_translation(
                 (f'[{format_timestamp(offset)}] ' if timestamps else '')+text,text,data.get('translation'))
+        if labelled and diarize and data.get('overlaps') is not None:
+            # Only engines with a local diarizer report overlaps; for the others nothing here runs.
+            from src.core.speech.overlap import mark
+            marked,marked_spans=mark(labelled[0],labelled[2],data.get('words') or [],data['overlaps'],
+                                     (lambda seconds:format_timestamp(offset+seconds)) if timestamps else None)
+            rendered=marked;labelled=(marked,labelled[1],marked_spans)
+            overlaps=(overlaps or [])+[{'start':offset+o['start'],'end':offset+o['end'],
+                                        'speakers':[f'chunk{index}/{s}' for s in o['speakers']]} for o in data['overlaps']]
         if labelled and diarize:
             turns.extend(labelled[1]);spans.extend({**s,'start':s['start']+position,'end':s['end']+position} for s in labelled[2])
         else:
             turns.append({'id':f'chunk{index}:unlabelled','speaker':None,'text':rendered})
             if diarize and text.strip():issues.append({'code':'diarization_missing','chunk':index})
+        if data.get('speaker_limit_reached'):issues.append({'code':'speaker_limit_reached','chunk':index})
         parts.append(rendered);position+=len(rendered)+1
     text='\n'.join(parts)
     result=DiarizedText(text,{'version':2,'engine':model,'text_sha256':digest(text),'turns':turns,'spans':spans}) if spans else ASRResult(text)
     result.asr_issues=issues
-
+    if overlaps is not None and spans:result.speaker_context['overlaps']=overlaps
     return result
 
 
@@ -139,6 +153,11 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         if duration>MAX_SECONDS:raise ASRResponseError('Input exceeds the Soniox 300 minute limit; not split')
         # A longer wait must still find the pending job, so it is not part of the cache identity.
         identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
+    if provider=='local':
+        # Refuse before hashing or caching anything; a changed model or setting is a new result.
+        adapter_for(provider).preflight(model,options,enabled)
+        identity={**{k:v for k,v in options.items() if k!='request_timeout_seconds'},
+                  'local':adapter_for(provider).identity(model,options,enabled)}
     cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'})
     if provider=='soniox':
         adapter=SonioxAdapter(cache.root/'pending.json');adapter.tidy(cache.root/'0.json')
@@ -149,7 +168,8 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     else:
         done=threading.Event();started=time.monotonic()
         def waiting():
-            while not done.wait(5):print(f'Server response pending: {int(time.monotonic()-started)}s (server percentage unavailable)',flush=True)
+            while not done.wait(5):print(f'Local engine running: {int(time.monotonic()-started)}s' if provider=='local' else
+                      f'Server response pending: {int(time.monotonic()-started)}s (server percentage unavailable)',flush=True)
         thread=threading.Thread(target=waiting,daemon=True);thread.start()
         try:raw=adapter.request(source,model,options,enabled)
         finally:done.set();thread.join()
