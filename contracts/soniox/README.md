@@ -52,7 +52,7 @@ Soniox를 쓰는 구현들이 같은 모델·요청·문장·녹취록 배치 �
 
 | kind | 입력 | 확인 |
 |---|---|---|
-| `common` (22) | `tokens` | 파일: `file` / 실시간: `realtime` |
+| `common` (23) | `tokens` | 파일: `file` / 실시간: `realtime` |
 | `stream` (2) | `messages` (확정·미확정) | 실시간: `realtime` |
 | `layout` (5) | `tokens` | 파일: `file`, 배치 문자열: `layout` |
 
