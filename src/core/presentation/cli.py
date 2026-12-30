@@ -111,8 +111,9 @@ def waiting_request(root,source,engine):
 
 
 def warn_waiting(pending):
-    if any(pending.get(key) for key in ('rid','interaction_id','transcription_id')):
-        print('\n[WARN] 이 녹음의 요청이 아직 끝나지 않은 채 남아 있고, 저장된 전사는 그 이전 것입니다. 결과를 받으려면 같은 '
+    request=next((pending[key] for key in ('rid','interaction_id','transcription_id') if pending.get(key)),None)
+    if request:
+        print(f'\n[WARN] 이 녹음의 요청({request})이 아직 끝나지 않은 채 남아 있고, 저장된 전사는 그 이전 것입니다. 결과를 받으려면 같은 '
               '명령에 --force를 붙이세요 (같은 설정이면 다시 보내지 않고 이어받습니다).')
     else:
         print('\n[WARN] 결과를 알 수 없어 끝나지 않은 요청이 남아 있고, 저장된 전사는 그 이전 것입니다. 과금됐을 수 있습니다. '

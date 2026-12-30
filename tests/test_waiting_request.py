@@ -14,7 +14,7 @@ class WaitingResultIsMentioned(D.Case):
         with self.assertRaises(ASRResponseError):run('--force',settings={'request_timeout_seconds':1})
         self.api.statuses=[]
         said=run()
-        self.assertRegex(said,r'\[WARN\].*끝나지 않은.*--force');self.assertEqual(len(self.api.uploads),2)
+        self.assertRegex(said,r'\[WARN\].*rid2.*끝나지 않은.*--force');self.assertEqual(len(self.api.uploads),2)
         run('--force');self.assertEqual(len(self.api.uploads),2)     # resumed, not sent again
         self.assertNotIn('끝나지 않은',run())
 
