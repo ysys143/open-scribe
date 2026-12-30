@@ -27,7 +27,7 @@ def defaults():
         'whisper_cpp':{'model_path':str(root/'whisper.cpp/models/ggml-large-v3.bin'),'executable':str(root/'whisper.cpp/build/bin/whisper-cli')},
         'stages':{'asr':{'provider':'auto','model':'openai/gpt-transcribe','options':{'provider_options':None,'language':None,'translation_target':None,'diarize':None,'request_timeout_seconds':1800}},
                   'summary':text('auto',True),'translate':text('Korean',False),'correct':text(),'keywords':text()},
-        'providers':{p:key(p.upper()+'_API_KEY') for p in ('openrouter','openai','anthropic','elevenlabs','soniox','gemini')},
+        'providers':{p:key(p.upper()+'_API_KEY') for p in ('openrouter','openai','anthropic','elevenlabs','soniox','gemini','daglo')},
         'integrations':{'notion':{**key('NOTION_API_KEY'),'enabled':False,'database_id':''},
                         'telegram':key('TELEGRAM_BOT_TOKEN'),'proxy':key('PROXY_URL'),'proxy_list':key('WEBSHARE_PROXY_LIST_URL')},
         'download':{'cookies_browser':'','remote_components':None,'player_clients':[]},
@@ -76,7 +76,7 @@ def validate(data,path):
     if options and 'local' in options:
         from src.core.speech.local.engines import check_local_settings
         check_local_settings(options['local'])
-    check(result['stages']['asr']['provider'] in ('auto','openrouter','openai','elevenlabs','soniox','gemini','local'),'stages.asr.provider')
+    check(result['stages']['asr']['provider'] in ('auto','openrouter','openai','elevenlabs','soniox','gemini','daglo','local'),'stages.asr.provider')
     check(result['stages']['asr']['options']['diarize'] is None or type(result['stages']['asr']['options']['diarize']) is bool,'stages.asr.options.diarize')
     check(type(result['stages']['asr']['options']['request_timeout_seconds']) is int and result['stages']['asr']['options']['request_timeout_seconds']>0,'stages.asr.options.request_timeout_seconds')
     for name in ('summary','translate','correct','keywords'):

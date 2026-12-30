@@ -18,7 +18,8 @@ class ModelSpec:
     diarization: str
     default_provider: str='openrouter'
 
-DIARIZING={'elevenlabs/scribe-v2':'elevenlabs','soniox/stt-async-v6':'soniox','google/gemini-transcribe-1':'gemini'}
+DIARIZING={'elevenlabs/scribe-v2':'elevenlabs','soniox/stt-async-v6':'soniox','google/gemini-transcribe-1':'gemini',
+            'daglo/stt-async':'daglo'}
 DIARIZING.update({m:'local' for m in ASR_MODELS if m.startswith('local/')})
 REGISTRY={m:ModelSpec(m,'supported' if m in DIARIZING else ('unsupported' if 'whisper' in m else 'unverified'), DIARIZING.get(m,'auto')) for m in ASR_MODELS}
 for _live in ('google/gemini-transcribe-live-1','google/gemini-4-live-translate'):
@@ -89,6 +90,9 @@ def adapter_for(provider):
     if provider=='gemini':
         from src.core.speech.gemini import GeminiAdapter
         return GeminiAdapter()
+    if provider=='daglo':
+        from src.core.speech.daglo import DagloAdapter
+        return DagloAdapter()
     return ElevenLabsScribeAdapter() if provider=='elevenlabs' else OpenRouterSTTAdapter()
 
 def policy(model,options,provider='auto'):
@@ -103,6 +107,7 @@ def policy(model,options,provider='auto'):
     if model=='elevenlabs/scribe-v2':allowed={'openrouter','elevenlabs'}
     if model=='soniox/stt-async-v6':allowed={'soniox'}
     if model.startswith('google/'):allowed={'gemini'}
+    if model.startswith('daglo/'):allowed={'daglo'}
     if model in ('openai/gpt-transcribe','openai/whisper-1'):allowed.add('openai')
     if model.startswith('local/'):allowed={'local'}
     if provider not in allowed:raise ASRResponseError('Unsupported model/provider binding: '+model+'/'+provider)
@@ -164,7 +169,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     duration=get_audio_duration(str(source))
     if duration>36000:raise ASRResponseError('Input exceeds 10 hour limit; not split')
     # Gemini takes its speakers from the local diarizer and leaves these out of its identity itself.
-    if provider not in ('local','gemini'):options=hosted_options(options)
+    if provider not in ('local','gemini','daglo'):options=hosted_options(options)
     identity=options
     if provider=='soniox':
         from src.core.speech.soniox import SonioxAdapter,MAX_SECONDS
@@ -181,6 +186,10 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         asked,enabled=enabled,speakers_for(model,options,enabled,duration)
         over_limit=asked and not enabled
         identity=cache_identity(model,options,enabled)
+    elif provider=='daglo':
+        from src.core.speech import daglo
+        daglo.check_settings(options)
+        identity=daglo.cache_identity(options,enabled)
     contract={'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'}
     cache=Checkpoint(config.TRANSCRIPT_PATH,source,contract)
     if provider=='soniox':
@@ -189,6 +198,9 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     elif provider=='gemini':
         from src.core.speech.gemini import prepare
         adapter=prepare(model,options,enabled,duration,cache.root);adapter.tidy(cache.root/'0.json')
+        if discard_pending:adapter.abandon()
+    elif provider=='daglo':
+        adapter=daglo.prepare(options,enabled,duration,source,cache.root);adapter.tidy(cache.root/'0.json')
         if discard_pending:adapter.abandon()
     else:adapter=adapter_for(provider)
     if provider=='gemini':
@@ -199,6 +211,11 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
             if labelled.is_file():
                 print('Using the words of the saved Gemini response; nothing is sent',flush=True)
                 cache.write(0,gemini.without_labels(json.loads(labelled.read_text(encoding='utf-8'))))
+    if provider=='daglo' and identity.get('speakers')!='builtin' and not refresh and not cache.has(0):
+        labelled=Checkpoint.locate(config.TRANSCRIPT_PATH,source,{**contract,'options':{**identity,'speakers':'builtin'}})/'0.json'
+        if labelled.is_file():
+            print('Using the words of the saved Daglo response; nothing is sent',flush=True)
+            cache.write(0,daglo.without_labels(json.loads(labelled.read_text(encoding='utf-8'))))
     print('Single request; transcript streaming disabled. ASR progress: '+str(cache.root),flush=True)
     if cache.has(0) and not refresh:raw=cache.read(0)
     else:
@@ -206,8 +223,8 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
             from src.core.speech.gemini import NeedsPayment
             raise NeedsPayment('The saved result of this engine is not there (the engine, language or checkpoint changed); '
                                'the saved transcript is unchanged. Add --force to transcribe again.' if provider=='local' else
-                               'These speakers need a new Gemini request, which is billed; the saved transcript is '
-                               'unchanged. Add --force to send it.')
+                               f'These speakers need a new {provider.title()} request, which is billed; the saved '
+                               'transcript is unchanged. Add --force to send it.')
         done=threading.Event();started=time.monotonic()
         def waiting():
             # A live adapter shows the words as they arrive instead.
@@ -219,10 +236,10 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         finally:done.set();thread.join()
         cache.write(0,raw)
         # Speakers found for an earlier response do not belong to this one.
-        if provider in ('gemini','local'):
+        if provider in ('gemini','local','daglo'):
             from src.core.speech import gemini
             (cache.root/gemini.LOCAL_SPEAKERS).unlink(missing_ok=True)
-        if provider in ('soniox','gemini'):adapter.finish()
+        if provider in ('soniox','gemini','daglo'):adapter.finish()
     if provider=='gemini' and model==gemini.FILE_MODEL:
         local=enabled and gemini.local_diarization(options)
         # Before the local step, so that a failure there still says local speakers were wanted.
@@ -236,9 +253,16 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
             print(f'[{model}] separating speakers',flush=True)
             raw={**raw,'local_speakers':gemini.add_local_speakers(source,options,cache.root/gemini.LOCAL_SPEAKERS,refresh,
                                                                   'transcript')}
+    if provider=='daglo':
+        from src.core.speech import gemini
+        local=enabled and gemini.local_diarization(options,'daglo')
+        gemini.record_run(cache.root,options,'off' if not enabled else 'local' if local else 'builtin',model)
+        if local:
+            raw={**raw,'local_speakers':gemini.add_local_speakers(source,options,cache.root/gemini.LOCAL_SPEAKERS,refresh,
+                                                                  'Daglo transcript')}
     result=assemble([(0,raw)],model,adapter,timestamps,enabled)
-    if provider=='gemini':
-        result.asr_issues+=adapter.issues(raw)
+    if provider=='gemini':result.asr_issues+=adapter.issues(raw)
+    if provider in ('gemini','daglo'):
         for issue in result.asr_issues:
             if issue['code']=='diarization_missing':print('[warn] no speaker labels came back; the transcript is marked partial',flush=True)
     if all(i.get('code')=='empty_asr_response' for i in result.asr_issues) and not adapter.normalize(raw)['text'].strip():raise ASRResponseError('No ASR text; original response saved at '+str(cache.root))
@@ -248,7 +272,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         for issue in found:print('[WARN] '+warning_text(model,issue),flush=True)
     from src.core.speech.labels import friendly_speakers
     result=friendly_speakers(result)
-    if provider=='local':
+    if provider in ('local','daglo'):
         result.speaker_setting=gemini.speaker_setting(options,model)
     if provider=='gemini' and model==gemini.FILE_MODEL:
         result.speaker_setting=gemini.speaker_setting(options)

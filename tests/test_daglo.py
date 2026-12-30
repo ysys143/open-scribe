@@ -125,4 +125,194 @@ class AdapterTests(Case):
         self.assertEqual(len(self.api.uploads),1)
 
 
+class RequestTests(Case):
+    def test_words_become_labelled_paragraphs_with_times(self):
+        result=self.run_request()
+        self.assertEqual(str(result),'[00:00] 화자 1: 안녕하세요.\n[00:01] 화자 2: 네, 반갑습니다.')
+        self.assertEqual(result.asr_issues,[])
+        self.assertEqual(self.api.config(),{'language':'ko-KR','speakerDiarization':{'enable':True}})
+        self.assertIn(b'filename="meeting.wav"',self.api.uploads[0])
+        self.assertEqual(self.pending(),[])
+
+    def test_the_documented_trailing_spaces_give_the_same_text(self):
+        self.api.words=[said('안녕하세요. ','1',100),said('네, ','2',1000),said('반갑습니다. ','2',1400)]
+        self.assertEqual(str(self.run_request()),'[00:00] 화자 1: 안녕하세요.\n[00:01] 화자 2: 네, 반갑습니다.')
+
+    def test_language_is_sent_in_daglo_codes_and_an_unknown_one_is_refused(self):
+        self.run_request({'language':'EN'})
+        self.assertEqual(self.api.config()['language'],'en-US')
+        self.fails('does not take language',options={'language':'sw'})
+        self.assertEqual(len(self.api.uploads),1)
+
+    def test_diarization_off_asks_for_none_and_shows_none(self):
+        result=self.run_request(diarize=False)
+        self.assertNotIn('화자',result);self.assertIn('반갑습니다',result)
+        self.assertEqual(self.api.config(),{'language':'ko-KR'})
+
+    def test_a_cached_rerun_makes_no_request_and_the_timeout_is_not_part_of_it(self):
+        first=self.run_request();count=len(self.api.calls)
+        self.assertEqual(str(self.run_request({'request_timeout_seconds':5})),str(first))
+        self.assertEqual(len(self.api.calls),count)
+
+    def test_labelled_words_serve_a_run_without_speakers_but_not_the_reverse(self):
+        self.run_request()
+        self.assertNotIn('화자',self.run_request(diarize=False))
+        self.assertEqual(len(self.api.uploads),1)
+        self.run_request({'language':'en'},diarize=False)
+        self.run_request({'language':'en'})
+        self.assertEqual(len(self.api.uploads),3)
+
+    def test_no_speaker_labels_back_is_reported(self):
+        self.api.words=[said('안녕하세요.',None,100)]
+        result=self.run_request()
+        self.assertEqual([i['code'] for i in result.asr_issues],['diarization_missing'])
+        self.assertIn('no speaker labels came back',self.output.getvalue())
+
+    def test_an_empty_result_is_an_error_and_is_not_paid_again(self):
+        self.api.empty=True
+        self.fails('No ASR text')
+        self.fails('No ASR text')
+        self.assertEqual(len(self.api.uploads),1)
+
+    def test_the_notice_comes_before_the_first_upload_only(self):
+        self.run_request()
+        said_first=self.output.getvalue()
+        self.assertLess(said_first.index('cannot be deleted'),said_first.index('Upload 0%') if 'Upload 0%' in said_first else said_first.index('Upload '))
+        self.run_request({'language':'en'})
+        self.assertEqual(self.output.getvalue().count('cannot be deleted'),1)
+
+
+class RecoveryTests(Case):
+    def test_an_unknown_upload_outcome_is_never_sent_again_on_its_own(self):
+        for outcome in ('drop',500):
+            with self.subTest(outcome=outcome):
+                self.api.answers['upload']=[outcome];before=len(self.api.uploads)
+                language={'language':'en' if outcome=='drop' else 'ja'}
+                self.fails('may have been billed',options=language)
+                self.fails('may have been billed.*--discard-pending',options=language)
+                self.assertEqual(len(self.api.uploads),before+1)
+                self.run_request(language,discard_pending=True)
+                self.assertEqual(len(self.api.uploads),before+2)
+
+    def test_a_stop_between_upload_and_recording_the_rid_says_it_may_be_billed(self):
+        remember=daglo.DagloAdapter._remember
+        def stopped(adapter,value):
+            if 'rid' in value:raise KeyboardInterrupt
+            remember(adapter,value)
+        with patch.object(daglo.DagloAdapter,'_remember',stopped),self.assertRaises(KeyboardInterrupt):self.run_request()
+        self.fails('may have been billed')
+        self.assertEqual(len(self.api.uploads),1)
+
+    def test_a_stop_while_waiting_resumes_the_same_rid(self):
+        self.api.statuses=['transcribing']*1000
+        self.fails('run the same command again to resume',options={'request_timeout_seconds':0.05})
+        self.api.statuses=[]
+        self.assertIn('화자 2',self.run_request())
+        self.assertEqual(len(self.api.uploads),1)
+        self.assertIn('Resuming Daglo request rid1',self.output.getvalue())
+
+    def test_a_stop_after_the_result_was_saved_leaves_nothing_pending_on_the_next_run(self):
+        with patch.object(daglo.DagloAdapter,'finish',side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):
+            self.run_request()
+        count=len(self.api.calls);self.assertEqual(len(self.pending()),1)
+        self.run_request()
+        self.assertEqual((len(self.api.calls),self.pending()),(count,[]))
+
+    def test_a_new_rid_may_answer_404_for_a_moment(self):
+        self.api.answers['poll']=[404,404,404]
+        self.assertIn('화자 2',self.run_request())
+
+    def test_a_lasting_404_keeps_the_rid_and_never_uploads_again_on_its_own(self):
+        with patch.object(daglo,'NOT_FOUND_LIMIT',3):
+            self.api.answers['poll']=[404]*20
+            self.fails('does not know request rid1.*--discard-pending')
+            self.api.answers['poll']=[404]*20
+            self.fails('does not know request rid1')
+        self.assertEqual(len(self.api.uploads),1)
+
+    def test_a_refused_upload_leaves_nothing_pending_and_429_is_sent_again(self):
+        self.api.answers['upload']=[400]
+        self.fails('HTTP 400: refused by the mock; not retried')
+        self.assertEqual(self.pending(),[])
+        self.api.answers['upload']=[429]
+        self.run_request()
+        self.assertEqual(len(self.api.uploads),3)
+
+    def test_an_unreachable_service_is_not_an_unknown_outcome(self):
+        with patch.object(daglo,'URL','http://127.0.0.1:9/none'),patch.object(self.api,'url','http://127.0.0.1:9/none'):
+            self.fails('nothing was sent')
+        self.run_request()
+        self.assertEqual(len(self.api.uploads),1)
+
+    def test_error_statuses_end_the_request_and_say_the_next_run_sends_it_again(self):
+        for number,status in enumerate(('input_error','transcript_error','file_error'),1):
+            with self.subTest(status=status):
+                self.api.statuses=['ai_requested','file_processing',status]
+                self.fails(f'{status}.*sends the recording again')
+                self.assertEqual((self.pending(),len(self.api.uploads)),([],number))
+
+    def test_reads_are_retried_and_a_refused_read_keeps_the_rid(self):
+        self.api.answers['poll']=[503,429]
+        self.assertIn('화자 2',self.run_request())
+        self.api.answers['poll']=[401]
+        self.fails('HTTP 401.*resume',options={'language':'en'})
+        self.assertIn('화자 2',self.run_request({'language':'en'}))
+        self.assertEqual(len(self.api.uploads),2)
+
+    def test_the_token_is_never_shown_or_stored(self):
+        self.api.message='bad token '+TOKEN
+        self.api.answers['upload']=[401]
+        self.assertNotIn(TOKEN,self.fails('HTTP 401'))
+        self.api.words=[said('secret '+TOKEN,'1',100)]
+        result=self.run_request()
+        self.assertNotIn(TOKEN,str(result));self.assertNotIn(TOKEN,self.output.getvalue())
+        for path in (self.folder/'out').rglob('*.json'):self.assertNotIn(TOKEN,path.read_text(encoding='utf-8'))
+
+
+class LimitTests(Case):
+    def test_four_hours_and_two_gigabytes_are_refused_before_anything_is_sent(self):
+        self.fails('4 hour',duration=4*3600+1)
+        with patch.object(daglo,'MAX_BYTES',10):self.fails('2 GB')
+        self.assertEqual(self.api.calls,[])
+
+    def test_a_type_daglo_does_not_take_is_converted_first(self):
+        source=self.folder/'meeting.ogg';source.write_bytes(self.source.read_bytes())
+        self.run_request(source=source,duration=2)
+        self.assertIn(b'filename="audio.flac"',self.api.uploads[0])
+        self.assertIn(b'fLaC',self.api.uploads[0])
+
+    def test_no_key_and_unknown_settings_are_refused_before_anything_is_sent(self):
+        with patch.object(daglo,'URL',self.api.url),patch.object(daglo,'credential',return_value=None),\
+             contextlib.redirect_stdout(self.output),self.assertRaisesRegex(ASRResponseError,'DAGLO_API_KEY'):
+            single_request(self.config,self.source,MODEL,{},'daglo',True,True)
+        self.fails('provider_options.daglo',options={'provider_options':{'daglo':{'speakers':2}}})
+        self.fails('builtin or local',options={'provider_options':{'daglo':{'diarizer':'other'}}})
+        self.assertEqual(self.api.calls,[])
+
+    def test_binding(self):
+        self.assertEqual(policy(MODEL,{})[1:],('daglo',True))
+        with self.assertRaises(ASRResponseError):policy(MODEL,{},'soniox')
+        with self.assertRaises(ASRResponseError):policy('soniox/stt-async-v6',{},'daglo')
+
+
+class LocalSpeakerTests(Case):
+    LOCAL={'provider_options':{'daglo':{'diarizer':'local'}}}
+    FOUND={'turns':[{'start':0,'end':0.9,'speaker':'a'},{'start':0.9,'end':2,'speaker':'b'}],'overlapping_turns':[]}
+
+    def test_saved_words_take_local_speakers_without_a_second_upload(self):
+        self.run_request()
+        with patch('src.core.speech.local.diarization.check_diarization',side_effect=lambda options:{}),\
+             patch('src.core.speech.local.diarization.diarize',return_value=self.FOUND) as heard:
+            result=self.run_request(self.LOCAL)
+        self.assertEqual(heard.call_count,1)
+        self.assertEqual(len(self.api.uploads),1)
+        self.assertEqual(str(result),'[00:00] 화자 1: 안녕하세요.\n[00:01] 화자 2: 네, 반갑습니다.')
+
+    def test_local_from_the_start_asks_daglo_for_no_speakers(self):
+        with patch('src.core.speech.local.diarization.check_diarization',side_effect=lambda options:{}),\
+             patch('src.core.speech.local.diarization.diarize',return_value=self.FOUND):
+            self.assertIn('화자 2',self.run_request(self.LOCAL))
+        self.assertEqual(self.api.config(),{'language':'ko-KR'})
+
+
 if __name__=='__main__':unittest.main()
