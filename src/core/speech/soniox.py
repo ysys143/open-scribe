@@ -196,14 +196,15 @@ class SonioxAdapter(SpeechAdapter):
 
     def _find(self,client,file_id):
         cursor=None
-        while True:
+        for _ in range(20):  # 20,000 jobs: a cursor that never ends must not hang the run
             page=self._get(client,'/transcriptions?limit=1000'+('&cursor='+quote(cursor,safe='') if cursor else ''))
             jobs=page.get('transcriptions') if isinstance(page,dict) else None
             if not isinstance(jobs,list):raise ASRResponseError('Soniox returned an unreadable list; run again to resume')
             for job in jobs:
                 if isinstance(job,dict) and job.get('file_id')==file_id and job.get('id'):return job['id']
             cursor=page.get('next_page_cursor')
-            if not cursor:return None
+            if not cursor:break
+        return None
 
     def _record(self,file_id,transcription_id):
         remote={'file_id':file_id,'transcription_id':transcription_id}

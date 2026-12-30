@@ -210,6 +210,21 @@ class RemoteCleanupTests(unittest.TestCase):
             self.run_request(handler,d)
         self.assertEqual((server.calls.count('POST /files'),server.calls.count('POST /transcriptions')),(1,0))
 
+    def test_cursors_that_never_end_do_not_hang_the_lookup(self):
+        server=Server();asked=[]
+        def listing(request):
+            if request.method=='GET' and request.url.path.endswith('/transcriptions'):
+                asked.append(1)
+                if len(asked)>100:raise AssertionError('still listing')
+                return httpx.Response(200,json={'transcriptions':[],'next_page_cursor':'ab'[len(asked)%2]})
+            return server(request)
+        def lost():raise httpx.ReadError('lost')
+        handler=intercept(listing,lambda m,p:m=='POST' and p.endswith('/transcriptions'),lost)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(handler,d)
+            self.run_request(handler,d)
+        self.assertEqual(len(asked),20)
+
     def test_newer_looking_old_result_does_not_drop_an_unfinished_job(self):
         server=Server(['completed',503,503,503,'completed'])
         with tempfile.TemporaryDirectory() as d:
