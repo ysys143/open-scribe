@@ -53,6 +53,9 @@ def pairs(items):
 
 def validate(data,path):
     result=merge(defaults(),data)
+    # Written before the default became Soniox: a file that only names one of these providers means its model.
+    asr=(data.get('stages') or {}).get('asr') or {}
+    if asr.get('provider') in ('openai','openrouter') and 'model' not in asr:result['stages']['asr']['model']='openai/gpt-transcribe'
     def check(ok,field):
         if not ok:raise ValueError(field+': invalid setting')
     check(type(result['version']) is int and result['version']==1,'version')

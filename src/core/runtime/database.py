@@ -292,6 +292,18 @@ class TranscriptionDatabase:
             return dict(row)
         return None
 
+    def other_transcripts(self, video_id: str, engine: str) -> List[Dict[str, Any]]:
+        """Jobs of the same recording that another engine finished transcribing, newest first."""
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute('''
+            SELECT * FROM transcription_jobs
+            WHERE video_id = ? AND engine != ? AND transcription_completed = 1
+            ORDER BY id DESC
+        ''', (video_id, engine)).fetchall()
+        conn.close()
+        return [dict(row) for row in rows]
+
     def get_pending_jobs(self) -> List[Dict[str, Any]]:
         """
         Get all pending and running jobs

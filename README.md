@@ -20,6 +20,8 @@ scr "/path/to/meeting.m4a" --engine daglo/stt-async   # 화자 분리(한국어 
 - ASR 기본: `soniox/stt-async-v6`(`SONIOX_API_KEY` 필요, 최대 300분, 화자 분리 포함). 화자 표시는 사람이 많은 회의에서 자주 틀립니다
   (33명 회의에서 8명만 구분). 그런 녹음에는 [화자를 이 컴퓨터에서 나누거나](#soniox-daglo-gemini의-화자를-이-컴퓨터에서-나누기) `--engine daglo/stt-async` 등을 고르세요. 측정값은
   [비용과 오류율 비교](docs/research/2026-12/asr-pareto.md)에 있습니다. OpenAI를 쓰려면 `--engine openai/gpt-transcribe`(화자 분리 없음)
+- 기본 엔진이 바뀌어도 이미 전사한 녹음은 다시 결제하지 않고 저장된 결과를 씁니다. 새 엔진으로 다시 전사하려면 `--engine`을 지정하세요.
+  같은 제목의 이전 파일은 `<제목>_before_<해시>`로 남습니다
 - 텍스트 기본: `openai/gpt-6-luna`, 같은 모델의 native 키가 있으면 직접 연결
 - 다른 ASR 모델과 기존 엔진: `scribe --help`
 - 모델 설정: `${OPEN_SCRIBE_SETTINGS:-~/.config/open-scribe/settings.json}`의 stages 모델·options
