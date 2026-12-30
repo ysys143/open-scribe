@@ -164,8 +164,8 @@ Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄
 
 | `--engine` | 방식 | 결과 | 정가(오디오 1분, 2026-12-30) |
 |---|---|---|---|
-| `google/gemini-transcribe-1` | 파일 전체 | 단어 시각, 화자 최대 8명. 최대 8시간 | 약 $0.0032 |
-| `google/gemini-transcribe-live-1` | Live API | 발화 단위 시각, 화자 분리 없음 | 약 $0.0064 |
+| `google/gemini-transcribe-1` | 파일 전체 | 단어 시각, 화자 최대 8명. 최대 8시간, 2 GB | 약 $0.0032 |
+| `google/gemini-transcribe-live-1` | Live API | 문단 시각, 화자 분리 없음 | 약 $0.0064 |
 | `google/gemini-4-live-translate` | Live API | 원문과 `→` 번역. `--translate-to` 필수 | 약 $0.0368 |
 
 ```sh
@@ -185,6 +185,10 @@ scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
 - 번역 음성은 기본적으로 버립니다. `stages.asr.options.provider_options.gemini.save_translated_audio: true`면 캐시
   폴더에 `translated.wav`로 저장합니다. `send_speed`(기본 1)는 전송 속도 배수입니다. 번역은 원문보다 늦게 오므로 조각마다
   끝에 무음 6초를 덧보냅니다(그만큼 과금).
+- 전사 모델의 시각은 발화가 시작한 지점입니다. 문단 앞에만 붙고 한 발화 안의 문장에는 시각이 없습니다. 서버가
+  발화 시작을 알리지 않으면 도착 시점의 근삿값을 씁니다.
+- 결과가 `partial`이면 `_asr_status.json`의 issues를 확인하세요. 번역 누락 판정(`translation_missing`)은 놓치는 경우가
+  있습니다. 원문을 모두 받은 뒤 번역이 문장 끝에서 멈추면 알 수 없습니다.
 - 번역 모델의 문단 시각은 근삿값입니다. 원문과 번역은 도착 순서로 짝지어지므로 문장 단위로 정확히 대응하지 않을 수
   있습니다.
 - 실제 호출 점검(과금): `scripts/gemini_live_check.py`. 합성 음성만 보내며 `--cap`(기본 $0.9)을 넘기지 않습니다.
