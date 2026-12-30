@@ -198,7 +198,7 @@ Settings:
     )
 
     parser.add_argument('--language',metavar='LANG',type=spoken_language,
-                        help='로컬 엔진(local/*) 전용: 음성 언어, 예: ko. stages.asr.options.language보다 우선')
+                        help='로컬 엔진(local/*)과 daglo/stt-async 전용: 음성 언어, 예: ko. stages.asr.options.language보다 우선')
 
     parser.add_argument(
         '--translate-to',
@@ -269,7 +269,7 @@ Settings:
     parser.add_argument(
         '--discard-pending',
         action='store_true',
-        help='Soniox, Gemini: give up unfinished work on this file and submit it again (billed again). '
+        help='Soniox, Gemini, Daglo: give up unfinished work on this file and submit it again (billed again). '
              'For the Gemini Live engines this discards the parts already finished and paid for'
     )
 
@@ -343,8 +343,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         print("Error: Soniox takes a two-letter language code, for example ko")
         return False
 
-    if getattr(args,'language',None) and not args.engine.startswith('local/'):
-        print("Error: --language requires a local engine (--engine local/...)")
+    if getattr(args,'language',None) and not args.engine.startswith(('local/','daglo/')):
+        print("Error: --language requires a local engine (--engine local/...) or daglo/stt-async")
         return False
 
     # Check if input is a local audio file
@@ -398,9 +398,9 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     if retranslate:
         print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 전사를 다시 실행합니다")
 
-    # Nor can one heard in another language (local engines).
+    # Nor can one heard in another language (local engines and Daglo).
     language = None
-    if args.engine.startswith('local/'):
+    if args.engine.startswith(('local/','daglo/')):
         language = getattr(args,'language',None) or (config.DATA['stages']['asr']['options']['language'] or '').lower() or None
     relanguage = bool(language and existing_job and existing_job.get('transcription_completed')
                       and saved_status(existing_job,'language') != language)
@@ -408,10 +408,10 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         print(f"\n[INFO] 저장된 전사의 언어가 {language}가 아니어서 다시 전사합니다")
         retranslate = True
 
-    # Gemini file model and on-device engines: speakers can be redone without sending or recognising again.
+    # Gemini file model, Daglo and on-device engines: speakers can be redone without sending or recognising again.
     from src.core.speech import gemini
     respeaker = False
-    if ((args.engine == gemini.FILE_MODEL or args.engine.startswith('local/')) and not args.force and not retranslate and existing_job
+    if ((args.engine == gemini.FILE_MODEL or args.engine.startswith(('local/','daglo/'))) and not args.force and not retranslate and existing_job
             and existing_job.get('transcription_completed') and Path(existing_job.get('transcript_path') or '').is_file()):
         made = saved_status(existing_job,'speakers')
         if made:
@@ -553,7 +553,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             if respeaker:
                 refresh_kwargs['cached_only']=True
                 # The saved result is found under the language it was made with, also one given only on the command line.
-                if args.engine.startswith('local/') and not language:
+                if args.engine.startswith(('local/','daglo/')) and not language:
                     language=saved_status(existing_job,'language')
                     refresh_kwargs['language']=language
             try:

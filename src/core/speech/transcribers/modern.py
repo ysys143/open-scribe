@@ -41,7 +41,7 @@ class ModernTranscriber(BaseTranscriber):
         if kwargs.get('language'):opts['language']=kwargs['language']
         # A provider chosen in settings for another model must not block an engine chosen with --engine.
         preferred=settings.get('provider','auto')
-        if self.selected.startswith(('local/','google/')) or preferred in ('local','gemini'):preferred='auto'
+        if self.selected.startswith(('local/','google/','daglo/')) or preferred in ('local','gemini','daglo'):preferred='auto'
         spec,chosen,enabled=policy(self.selected,opts,preferred)
         if spec.diarization=='supported' or chosen=='gemini':
             return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
