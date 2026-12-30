@@ -174,12 +174,17 @@ class RequestTests(Case):
         self.fails('No ASR text')
         self.assertEqual(len(self.api.uploads),1)
 
-    def test_the_notice_comes_before_the_first_upload_only(self):
+    def test_every_upload_is_preceded_by_the_one_line_notice_and_nothing_else_is(self):
+        def notices():return [line for line in self.output.getvalue().splitlines() if 'cannot be deleted' in line]
+        self.api.answers['upload']=[400]
+        self.fails('HTTP 400')
+        self.assertEqual(len(notices()),1)
         self.run_request()
-        said_first=self.output.getvalue()
-        self.assertLess(said_first.index('cannot be deleted'),said_first.index('Upload 0%') if 'Upload 0%' in said_first else said_first.index('Upload '))
-        self.run_request({'language':'en'})
-        self.assertEqual(self.output.getvalue().count('cannot be deleted'),1)
+        self.assertEqual(len(notices()),2)
+        self.assertLess(self.output.getvalue().rindex('cannot be deleted'),self.output.getvalue().rindex('Upload 100%'))
+        self.run_request();self.run_request(diarize=False)
+        self.assertEqual(len(notices()),2)
+        self.assertEqual(list((self.folder/'out').rglob('daglo-notice*')),[])
 
 
 class RecoveryTests(Case):
@@ -244,12 +249,23 @@ class RecoveryTests(Case):
         self.run_request()
         self.assertEqual(len(self.api.uploads),1)
 
-    def test_error_statuses_end_the_request_and_say_the_next_run_sends_it_again(self):
-        for number,status in enumerate(('input_error','transcript_error','file_error'),1):
+    def test_a_failed_transcription_of_ours_starts_over_on_the_next_run(self):
+        self.api.statuses=['ai_requested','file_processing','transcript_error']
+        self.fails('transcript_error.*sends the recording again')
+        self.assertEqual((self.pending(),len(self.api.uploads)),([],1))
+
+    def test_a_rejected_file_is_not_sent_again_until_the_pending_request_is_discarded(self):
+        for number,status in enumerate(('input_error','file_error'),1):
             with self.subTest(status=status):
-                self.api.statuses=['ai_requested','file_processing',status]
-                self.fails(f'{status}.*sends the recording again')
-                self.assertEqual((self.pending(),len(self.api.uploads)),([],number))
+                language={'language':'en' if number==1 else 'ja'}
+                self.api.statuses=[status]
+                self.fails(f'{status}.*--discard-pending',options=language)
+                before=len(self.api.calls)
+                self.fails(f'{status}.*--discard-pending',options=language)
+                self.assertEqual(len(self.api.calls),before)
+                self.run_request(language,discard_pending=True)
+                self.assertEqual(len(self.api.uploads),2*number)
+
 
     def test_reads_are_retried_and_a_refused_read_keeps_the_rid(self):
         self.api.answers['poll']=[503,429]
@@ -267,6 +283,50 @@ class RecoveryTests(Case):
         result=self.run_request()
         self.assertNotIn(TOKEN,str(result));self.assertNotIn(TOKEN,self.output.getvalue())
         for path in (self.folder/'out').rglob('*.json'):self.assertNotIn(TOKEN,path.read_text(encoding='utf-8'))
+
+
+class MissingWordTests(Case):
+    """Text the words do not account for is kept and reported, never dropped."""
+    def raw(self,*results):
+        return {'sttResults':[{'transcript':text,'words':words} for text,words in results]}
+
+    def test_text_beyond_the_words_stays_in_the_transcript(self):
+        adapter=daglo.DagloAdapter()
+        for name,raw,text in (
+            ('words stop short',self.raw(('첫 문장. 그리고 더.',[said('첫 문장.','1',0)])),'첫 문장. 그리고 더.'),
+            ('a result without words',self.raw(('첫 문장.',[said('첫 문장.','1',0)]),('둘째 문장.',[])),'첫 문장. 둘째 문장.'),
+            ('no words at all',self.raw(('둘째 문장.',[])),'둘째 문장.')):
+            with self.subTest(name):
+                self.assertEqual(adapter.normalize(raw)['text'].strip(),text)
+                self.assertEqual([i['code'] for i in adapter.issues(raw)],['word_annotations_mismatch'])
+
+    def test_words_that_cover_the_text_raise_nothing(self):
+        for words in (WORDS,[said('안녕하세요. ','1',100),said('네, ','2',1000),said('반갑습니다. ','2',1400)]):
+            self.assertEqual(daglo.DagloAdapter().issues(self.raw((''.join(w['word'] for w in words),words))),[])
+
+    def test_the_engine_reports_it_on_the_result(self):
+        from src.core.speech.transcribers import modern
+        self.api.words=WORDS
+        real=daglo.DagloAdapter.request
+        def cut(adapter,*args):
+            raw=real(adapter,*args);raw['sttResults'][0]['words']=raw['sttResults'][0]['words'][:1];return raw
+        with self.mocked(),patch.object(daglo.DagloAdapter,'request',cut),\
+             patch.object(modern,'stage',return_value={'options':{}}),patch.object(modern,'credential',return_value=TOKEN):
+            result=modern.ModernTranscriber(self.config,MODEL).transcribe(str(self.source),return_timestamps=True)
+        self.assertIn('반갑습니다',result)
+        self.assertEqual([i['code'] for i in result.asr_issues],['word_annotations_mismatch'])
+
+
+class AvailabilityTests(unittest.TestCase):
+    def test_a_provider_chosen_for_another_model_does_not_block_the_engine(self):
+        from src.core.speech.transcribers import modern
+        for preferred in ('elevenlabs','soniox','daglo','gemini','auto'):
+            for model in (MODEL,'google/gemini-transcribe-1'):
+                with self.subTest(preferred=preferred,model=model),\
+                     patch.object(modern,'stage',return_value={'provider':preferred,'options':{}}),\
+                     patch.object(modern,'credential',return_value=TOKEN) as asked:
+                    self.assertTrue(modern.ModernTranscriber(type('Config',(),{}),model).is_available())
+                    asked.assert_called_with('daglo' if model==MODEL else 'gemini')
 
 
 class LimitTests(Case):

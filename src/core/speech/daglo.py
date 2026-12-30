@@ -1,7 +1,7 @@
 """Daglo asynchronous file transcription: upload, poll by rid, fetch words with times and speakers.
 
 Request and response shapes: developers.daglo.ai/guide/STT-Async.html and its API reference.
-The service has no delete endpoint and documents no retention period, so a user is told before the first upload.
+The service has no delete endpoint and documents no retention period, so a user is told before every upload.
 """
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ import httpx
 from src.core.providers.models import _retry_after,credential
 from src.core.speech.adapters import SpeechAdapter,UploadProgress
 from src.core.speech.checkpoint import ASRResponseError,write_json
-from src.core.speech.gemini import local_diarization,redact_key
+from src.core.speech.gemini import _spell,local_diarization,redact_key
 from src.core.speech.soniox import SonioxAdapter,UncertainOutcome
 
 URL='https://apis.daglo.ai/stt/v1/async/transcripts'
@@ -31,8 +31,8 @@ LANGUAGES={'ko':'ko-KR','en':'en-US','ja':'ja-JP','zh':'cmn-Hans-CN','de':'de-DE
            'it':'it-IT','nl':'nl-NL','sv':'sv-SE','hi':'hi-IN','ru':'ru-RU','vi':'vi-VN','th':'th-TH',
            'id':'id-ID','fa':'fa-IR','cs':'cs-CZ'}
 FAILED=('input_error','transcript_error','file_error')
-NOTICE=('[INFO] What you upload to Daglo cannot be deleted: its API has no delete request, and how long the '
-        'recording and the transcript are kept is not documented.')
+REJECTED=('input_error','file_error')     # about the file itself: sending it again would fail again
+NOTICE='[INFO] Daglo: this upload cannot be deleted, and how long it is kept is not documented.'
 MAY_BE_BILLED='It may have been billed; --discard-pending sends the recording again'
 
 
@@ -92,23 +92,50 @@ def _seconds(value):
     except (AttributeError,TypeError,ValueError):return None
 
 
+def _pieces(result):
+    """[(text, its word or None)] of one result: the words, or, where the transcript says more than they do,
+    the transcript with the words placed in it and the rest belonging to no word."""
+    words=[w for w in result.get('words') or [] if isinstance(w,dict) and str(w.get('word') or '')]
+    transcript=str(result.get('transcript') or '').strip()
+    if transcript:
+        pieces=_spell(transcript,[{**w,'text':str(w['word'])} for w in words])
+        if any(word is None for _,word in pieces):return pieces
+    return [(str(w['word']),w) for w in words]
+
+
 def _tokens(results):
     """Daglo words in the token shape sentences() reads. A word carries the space before it (seen live) or
-    after it (documented): the words joined are the transcript either way."""
+    after it (documented): the words joined are the transcript either way. Text that no word accounts for is
+    kept without a time and marked 'mismatch'."""
     tokens=[]
     for result in results:
         if not isinstance(result,dict):continue
-        first=True
-        for word in result.get('words') or []:
-            if not isinstance(word,dict) or not str(word.get('word') or ''):continue
-            text=str(word['word'])
-            if first and tokens and not text[:1].isspace() and not tokens[-1]['text'][-1:].isspace():text=' '+text
-            first=False
+        labelled=any(isinstance(w,dict) and w.get('speaker') not in (None,'') for w in result.get('words') or [])
+        for number,(text,word) in enumerate(_pieces(result)):
+            if number==0 and tokens and not text[:1].isspace() and not tokens[-1]['text'][-1:].isspace():text=' '+text
+            if word is None:
+                tokens.append({'text':text,'speaker':'?' if labelled else None,'start_ms':None,'end_ms':None,'mismatch':True})
+                continue
             start,end=_seconds(word.get('startTime')),_seconds(word.get('endTime'))
             tokens.append({'text':text,'speaker':None if word.get('speaker') in (None,'') else str(word['speaker']),
                            'start_ms':None if start is None else round(start*1000),
                            'end_ms':None if end is None else round(end*1000)})
     return tokens
+
+
+def _rejected(status,rid):
+    return ASRResponseError(f'Daglo {status} for request {rid}: Daglo rejected this file, so it is not sent again on '
+                            'its own; it may have been billed. Fix the file, or use --discard-pending to send the '
+                            'same one again')
+
+
+def report_missing_words(result):
+    """Add to a finished transcript what is wrong with the saved response it was made from."""
+    raw=json.loads((Path(result.asr_cache)/'0.json').read_text(encoding='utf-8'))
+    found=DagloAdapter().issues(raw)
+    if found:print('[WARN] daglo: some text came without word times or speakers; the transcript keeps it, '
+                   'check it against the recording',flush=True)
+    result.asr_issues+=found
 
 
 class DagloAdapter(SpeechAdapter):
@@ -120,9 +147,7 @@ class DagloAdapter(SpeechAdapter):
     def normalize(self,data):
         if not (isinstance(data,dict) and isinstance(data.get('sttResults'),list)):return super().normalize(data)
         tokens=_tokens(data['sttResults'])
-        if not tokens:
-            text=' '.join(str(r.get('transcript') or '').strip() for r in data['sttResults'] if isinstance(r,dict))
-            return super().normalize({'text':text.strip()})
+        if not tokens:return super().normalize({'text':''})
         local=data.get('local_speakers')
         if local:
             from src.core.speech.gemini import apply_local_speakers
@@ -131,6 +156,11 @@ class DagloAdapter(SpeechAdapter):
         result=SonioxAdapter().normalize({'tokens':tokens,'text':source,'verbatim_spacing':True})
         if local:result.update(overlaps=local['overlaps'],speaker_limit_reached=local['speaker_limit_reached'])
         return result
+
+    def issues(self,raw):
+        results=raw.get('sttResults') if isinstance(raw,dict) else None
+        missing=isinstance(results,list) and any(t.get('mismatch') for t in _tokens(results))
+        return [{'code':'word_annotations_mismatch'}] if missing else []
 
     def _client(self,timeout):
         key=credential('daglo')
@@ -166,14 +196,6 @@ class DagloAdapter(SpeechAdapter):
         """Call only after the transcript is stored locally."""
         self._forget()
 
-    def _notice(self):
-        """Once per transcript folder, before the first upload."""
-        told=self.state.parent.parent/'daglo-notice-shown' if self.state else None
-        if told and told.exists():return
-        print(NOTICE,flush=True)
-        if told:
-            told.parent.mkdir(parents=True,exist_ok=True);told.touch()
-
     def _submit(self,client,path,language):
         config={'language':language}
         if self.builtin:config['speakerDiarization']={'enable':True}
@@ -185,7 +207,7 @@ class DagloAdapter(SpeechAdapter):
                 path=converted
             size=path.stat().st_size
             if size>MAX_BYTES:raise ASRResponseError('Input exceeds the Daglo 2 GB limit; not split, nothing was sent')
-            self._notice()
+            print(NOTICE,flush=True)
             # Written before the request: a run stopped from here on must not send it again on its own.
             self._remember({'uploading':True})
             for attempt in range(len(READ_BACKOFF)+1):
@@ -232,6 +254,7 @@ class DagloAdapter(SpeechAdapter):
         language=language_code(options)
         with self._client(timeout) as client:
             pending=self._pending()
+            if pending.get('failed'):raise _rejected(pending['failed'],pending.get('rid'))
             if pending.get('rid'):
                 rid=pending['rid'];print('Resuming Daglo request '+rid,flush=True)
             elif pending:
@@ -260,6 +283,9 @@ class DagloAdapter(SpeechAdapter):
                     except (ValueError,KeyError,TypeError):
                         raise ASRResponseError('Daglo returned an unreadable status; run again to resume') from None
                     if status=='transcribed':break
+                    if status in REJECTED:
+                        self._remember({'rid':rid,'failed':status})
+                        raise _rejected(status,rid)
                     if status in FAILED:
                         self._forget()
                         raise ASRResponseError(f'Daglo {status} for request {rid}; it may have been billed, and running '
