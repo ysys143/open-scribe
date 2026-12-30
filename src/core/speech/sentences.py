@@ -92,26 +92,25 @@ def _units(items):
 def sentences(tokens):
     """[{speaker, start, end, src, tgt}] from a finished token stream; times are milliseconds."""
     units=_units(_clean(tokens))
-    source=[t for unit in units for t in unit['tokens']]
-    done=[];open_={};position=0
+    done=[];open_={}
 
-    def following(index):
-        speaker=source[index]['speaker'];text=''
-        for token in source[index+1:]:
-            if token['speaker']!=speaker:break
+    # "What follows" stays inside one chunk: nothing like 100.5 spans a translation.
+    def following(chunk,index):
+        text=''
+        for token in chunk[index+1:]:
             text+=token['text']
             if text.lstrip(CLOSERS+TERMINATORS):break
         return text
 
-    def closer_follows(index):
-        if index+1>=len(source) or source[index+1]['speaker']!=source[index]['speaker']:return False
-        text=source[index+1]['text']
+    def closer_follows(chunk,index):
+        if index+1>=len(chunk):return False
+        text=chunk[index+1]['text']
         return not text[:1].isspace() and bool(text.strip()) and not text.strip().strip(CLOSERS+TERMINATORS)
 
-    def finished(index):
+    def finished(chunk,index):
         word=open_['src'][len(open_['src'].rstrip()):]
         word=(open_['src'].split() or [''])[-1]+word
-        return ends_sentence(word,following(index)) and not closer_follows(index)
+        return ends_sentence(word,following(chunk,index)) and not closer_follows(chunk,index)
 
     def add(token):
         nonlocal open_
@@ -138,10 +137,9 @@ def sentences(tokens):
             # A translated chunk cannot be cut: its translation is not aligned word by word.
             for token in unit['tokens']:add(token)
             open_['tgt']+=unit['translation']
-            position+=len(unit['tokens'])
-            if finished(position-1):close()
+            if finished(unit['tokens'],len(unit['tokens'])-1):close()
             continue
-        for token in unit['tokens']:
+        for index,token in enumerate(unit['tokens']):
             text=token['text']
             if (open_ and open_['start'] is not None and token['start'] is not None
                     and token['start']-open_['start']>=MAX_OPEN_SECONDS*1000
@@ -149,8 +147,7 @@ def sentences(tokens):
                 close()
             add(token)
             if unit['same']:open_['tgt']+=text
-            if finished(position):close()
-            position+=1
+            if finished(unit['tokens'],index):close()
     close()
     return done
 
