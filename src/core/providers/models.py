@@ -29,7 +29,7 @@ def stage(name):
 
 
 def model(name):
-    return stage(name).get('model') or ('openai/gpt-transcribe' if name=='asr' else TEXT_MODELS[0])
+    return stage(name).get('model') or ('soniox/stt-async-v6' if name=='asr' else TEXT_MODELS[0])
 
 
 def credential(provider):

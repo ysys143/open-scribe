@@ -25,7 +25,7 @@ def defaults():
         'workers':{'min':1,'max':5},
         'output':{'stream':False,'downloads':True,'keep_audio':False,'video':False,'srt':False,'timestamp':True,'verbose':True,'debug':False},
         'whisper_cpp':{'model_path':str(root/'whisper.cpp/models/ggml-large-v3.bin'),'executable':str(root/'whisper.cpp/build/bin/whisper-cli')},
-        'stages':{'asr':{'provider':'auto','model':'openai/gpt-transcribe','options':{'provider_options':None,'language':None,'translation_target':None,'diarize':None,'request_timeout_seconds':1800}},
+        'stages':{'asr':{'provider':'auto','model':'soniox/stt-async-v6','options':{'provider_options':None,'language':None,'translation_target':None,'diarize':None,'request_timeout_seconds':1800}},
                   'summary':text('auto',True),'translate':text('Korean',False),'correct':text(),'keywords':text()},
         'providers':{p:key(p.upper()+'_API_KEY') for p in ('openrouter','openai','anthropic','elevenlabs','soniox','gemini','daglo')},
         'integrations':{'notion':{**key('NOTION_API_KEY'),'enabled':False,'database_id':''},
@@ -53,6 +53,9 @@ def pairs(items):
 
 def validate(data,path):
     result=merge(defaults(),data)
+    # Written before the default became Soniox: a file that only names one of these providers means its model.
+    asr=(data.get('stages') or {}).get('asr') or {}
+    if asr.get('provider') in ('openai','openrouter') and 'model' not in asr:result['stages']['asr']['model']='openai/gpt-transcribe'
     def check(ok,field):
         if not ok:raise ValueError(field+': invalid setting')
     check(type(result['version']) is int and result['version']==1,'version')

@@ -3,6 +3,7 @@ Command-line interface for Open-Scribe
 """
 
 import argparse
+import copy
 import hashlib
 import re
 import json
@@ -96,6 +97,22 @@ def explain_unfinished(job,args,notion_state):
         print(f'  Notion 새 페이지: {notion_state} 를 지운 뒤 --force로 실행합니다. 기존 페이지는 Notion에서 직접 정리하세요.')
 
 
+def same_recording(root,job,source):
+    """Whether a job was made from this local file: by its path, else by its content in the saved responses.
+
+    A moved file, or one named by another relative path, is still the same recording.
+    """
+    if Path(job['url']).resolve()==Path(source).resolve():return True
+    names={job['engine'],job['engine'].split('/',1)[-1]};sha=None
+    for path in Path(root).glob('.asr-cache/*/source.json'):
+        try:identity=json.loads(path.read_text(encoding='utf-8'));model=identity['contract']['model']
+        except (OSError,ValueError,KeyError,TypeError):continue
+        if model not in names:continue
+        sha=sha or file_sha(source)
+        if identity.get('source_sha256')==sha:return True
+    return False
+
+
 def waiting_request(root,source,engine):
     """A request for this recording and engine that is still recorded as unfinished, or None.
 
@@ -183,6 +200,13 @@ def asr_status_record(text_sha256,issues,cache_path,translation_target,language=
     return record
 
 
+class ChosenEngine(argparse.Action):
+    """Remember that the engine was named on the command line, not taken from the settings."""
+    def __call__(self, parser, namespace, values, option_string=None):
+        namespace.engine = values
+        namespace.engine_chosen = True
+
+
 def create_argument_parser():
     """Create and configure argument parser"""
 
@@ -220,6 +244,7 @@ Settings:
     parser.add_argument(
         '--engine', '-e',
         default=Config.ENGINE,
+        action=ChosenEngine,
         choices=Config.AVAILABLE_ENGINES,
         help=f'Transcription engine (default: {Config.ENGINE})'
     )
@@ -467,6 +492,27 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
     # Check for existing job and progress
     existing_job = db.get_job_progress(video_id, args.engine)
+    others = [job for job in db.other_transcripts(video_id, args.engine) if Path(job.get('transcript_path') or '').is_file()]
+    # A changed default must not pay again for a recording that is already transcribed, nor replace its text.
+    # The arguments are copied: the next recording of a playlist starts from the default again.
+    # Captions are not a transcription of the audio, and a local file of the same name can be another recording.
+    former_jobs = [job for job in others if job['engine'] != 'youtube-transcript-api']
+    usable = [job for job in former_jobs if not is_local_file or same_recording(config.TRANSCRIPT_PATH, job, input_path)]
+    if former_jobs and not usable and not getattr(args, 'engine_chosen', False) and not args.force:
+        print(f"\n[INFO] 같은 이름의 녹음을 {former_jobs[0]['engine']}로 전사한 적이 있지만 이 파일인지 확인되지 않아 "
+              f"{args.engine}로 새로 전사합니다. 이전 파일은 _before_ 이름으로 남깁니다.")
+    sent = existing_job and waiting_request(config.TRANSCRIPT_PATH,
+                                            input_path if is_local_file else existing_job.get('download_path'), args.engine)
+    if (usable and not getattr(args, 'engine_chosen', False) and not args.force and not translate_to and not sent
+            and not (existing_job and existing_job.get('transcription_completed'))):
+        # The file holds the text of the engine that wrote it last.
+        former = max(usable, key=lambda job: str(job.get('updated_at') or ''))
+        print(f"\n[INFO] 이미 {former['engine']}로 전사한 녹음이라 그 결과를 씁니다. 지금 기본 엔진으로 새로 전사하려면 "
+              f"--engine {args.engine} 을 지정하세요 (호스팅 엔진은 과금).")
+        args = copy.copy(args)
+        args.engine = former['engine']
+        existing_job = former
+        others = [job for job in others if job is not former]
     job_id = None
     # A saved transcript without the requested translation cannot satisfy this run.
     retranslate = bool(translate_to and existing_job and existing_job.get('transcription_completed')
@@ -635,7 +681,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             transcriber = get_transcriber(args.engine, config)
 
             if not transcriber.is_available():
-                print(f"Error: {args.engine} is not available. Check configuration.")
+                reason=transcriber.missing_key() if hasattr(transcriber,'missing_key') else 'check configuration'
+                print(f"Error: {args.engine} is not available: {reason}.")
                 db.update_job_status(job_id, 'failed')
                 return False
 
@@ -701,11 +748,13 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
             # Save transcription
             transcript_path = config.TRANSCRIPT_PATH / f"{safe_title}.txt"
-            if respeaker:
+            # Not by path: after a repair the other job points at its own corrected file.
+            if respeaker or others:
                 names=[safe_title+ending for ending in ('.txt','_diarization.json','_summary.txt',
                                                         '_speaker_names.json','.srt','.ko.txt','.ko.srt')]
                 folders=[config.TRANSCRIPT_PATH]+([config.DOWNLOADS_PATH] if args.downloads else [])
                 copies=back_up([folder/name for folder in folders for name in names])
+            if respeaker:
                 if notion.is_configured() or (config.TRANSCRIPT_PATH/f'.notion_job_{job_id}.json').exists():
                     if unfinished:notion_kept.write_text('transcript')
                     else:notion_kept.touch()

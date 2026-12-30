@@ -12,7 +12,7 @@
   },
   "stages": {
     "asr": {
-      "model": "openai/gpt-transcribe",
+      "model": "soniox/stt-async-v6",
       "provider": "auto",
       "options": {
         "diarize": null,

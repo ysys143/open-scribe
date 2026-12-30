@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 plt.rcParams.update({'font.family':'Apple SD Gothic Neo','axes.unicode_minus':False})
 COL={'api':'#257de0','mix':'#00b894','local':'#f47230'};MK={'api':'o','mix':'D','local':'s'}
 fig,ax=plt.subplots(4,3,figsize=(17,21.5),facecolor='white')
-MAN={('real',2,'Apple Speech +P'):(-9,-3,'right'),('real',2,'Cohere 2 +P'):(-4,-20,'right'),('real',2,'Whisper +P'):(4,-20,'center'),('real',2,'TinyASR +P'):(14,3,'left'),('real',2,'Nano (5분 조각) +P'):(-4,10,'right'),('real',2,'Soniox +P'):(0,11,'center'),('real',2,'Gemini +P'):(8,8,'left'),('real',2,'Daglo +P'):(0,-22,'center'),('real',0,'Soniox'):(0,-22,'center'),('real',0,'Gemini'):(10,-4,'left'),('real',0,'Daglo'):(0,11,'center'),('real',0,'Apple Speech'):(-2,-22,'center'),('real',0,'Nano (5분 조각)'):(-12,10,'right'),('real',0,'TinyASR'):(6,11,'left'),('real',0,'Cohere 2'):(0,-22,'center'),('real',0,'Whisper'):(0,11,'center'),('full',0,'Cohere 2'):(4,-20,'left'),('full',0,'Cohere 2 Nano'):(-14,-20,'right'),('full',0,'Soniox'):(10,6,'left'),('full',0,'Apple Speech'):(28,-4,'left'),('full',0,'Whisper'):(0,11,'center'),
+MAN={('real',0,'OpenAI'):(9,5,'left'),('ko',0,'OpenAI'):(9,5,'left'),('full',0,'OpenAI'):(9,-16,'left'),('real',2,'Apple Speech +P'):(-9,-3,'right'),('real',2,'Cohere 2 +P'):(-4,-20,'right'),('real',2,'Whisper +P'):(4,-20,'center'),('real',2,'TinyASR +P'):(14,3,'left'),('real',2,'Nano (5분 조각) +P'):(-4,10,'right'),('real',2,'Soniox +P'):(0,11,'center'),('real',2,'Gemini +P'):(8,8,'left'),('real',2,'Daglo +P'):(0,-22,'center'),('real',0,'Soniox'):(0,-22,'center'),('real',0,'Gemini'):(6,9,'left'),('real',0,'Daglo'):(0,-22,'center'),('real',0,'Apple Speech'):(-2,-22,'center'),('real',0,'Nano (5분 조각)'):(-12,10,'right'),('real',0,'TinyASR'):(6,11,'left'),('real',0,'Cohere 2'):(0,-22,'center'),('real',0,'Whisper'):(-10,11,'center'),('full',0,'Cohere 2'):(4,-20,'left'),('full',0,'Cohere 2 Nano'):(-14,-20,'right'),('full',0,'Soniox'):(18,-20,'left'),('full',0,'Apple Speech'):(28,-4,'left'),('full',0,'Whisper'):(0,11,'center'),
 ('full',2,'Cohere 2 +N'):(2,-22,'left'),('full',2,'Cohere 2 Nano +N'):(-10,-22,'right'),('full',2,'Soniox +N'):(11,-4,'left'),('full',2,'Apple Speech +N'):(-26,8,'right'),('full',2,'Whisper +N'):(0,12,'center'),('full',2,'TinyASR +N'):(28,-4,'left'),('full',2,'Daglo'):(0,12,'center'),('full',2,'Daglo +N'):(0,-22,'center'),
 ('en',2,'Cohere 2 +N'):(-8,-22,'right'),('en',2,'Soniox +N'):(0,12,'center'),('en',2,'Gemini +N'):(11,4,'left'),('en',2,'Gemini'):(0,-22,'center'),('en',2,'Daglo'):(0,12,'center'),('en',2,'Daglo +N'):(0,-22,'center'),
 ('en',1,'Gemini'):(0,-24,'center'),('en',1,'Daglo'):(10,8,'left')}
@@ -74,6 +74,7 @@ h=[plt.Line2D([],[],marker=MK[c],color='none',markerfacecolor=COL[c],markersize=
 fig.legend(handles=h,loc='upper left',bbox_to_anchor=(.055,.973),ncol=4,frameon=False,fontsize=12)
 fig.text(.06,.012,'로컬 비용 = 맥 클라우드 임대료(시간당 $1, 가로 막대는 $0.57-$1.97) ÷ 처리 속도. 꽉 채워 쓴다고 본 값이며 작업을 비우고 되돌리는 비용과 최소 이용 시간은 뺌.\n'
  'API는 공시 단가($1 = 1,333원). 화자 분리만 따로 파는 API가 없어 전체 요금을 적용. 로컬 화자 분리의 오류는 API들이 전사한 단어에 붙여 잰 평균. 조건당 1회 측정.\n'
- '실제 회의의 정답은 국회 자막과 회의록(말을 다듬은 글)이라 오류율이 전체적으로 높게 나옴. Nano는 한 번에 넣으면 실패해 5분 조각으로 전사.',fontsize=11,color='#666666',va='bottom',linespacing=1.6)
-fig.subplots_adjust(left=.06,right=.985,top=.915,bottom=.088,hspace=.24,wspace=.17)
+ '실제 회의의 정답은 국회 자막과 회의록(말을 다듬은 글)이라 오류율이 전체적으로 높게 나옴. Nano는 한 번에 넣으면 실패해 5분 조각으로 전사.\n'
+ 'OpenAI는 gpt-transcribe(측정 당시 scr의 기본 모델)를 scr처럼 30초씩 잘라 보낸 결과. 화자와 단어 시각을 주지 않아 전사만 비교.',fontsize=11,color='#666666',va='bottom',linespacing=1.6)
+fig.subplots_adjust(left=.06,right=.985,top=.915,bottom=.098,hspace=.24,wspace=.17)
 fig.savefig(sys.argv[2],dpi=110)
