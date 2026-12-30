@@ -22,6 +22,7 @@ class Case(unittest.TestCase):
         self.root=Path(temporary.name)
         self.figures=FINE;self.said=io.StringIO()
         for patcher in (patch.dict(os.environ,{'OPEN_SCRIBE_LOCAL_HOME':str(self.root/'home')}),
+                        patch.object(guard.sys,'platform','darwin'),       # the figures are read on macOS only
                         patch.object(guard,'_sysctl',side_effect=self.read),patch.object(guard,'POLL_SECONDS',0.05),
                         contextlib.redirect_stdout(self.said)):
             patcher.__enter__();self.addCleanup(patcher.__exit__,None,None,None)
@@ -67,6 +68,12 @@ class MemoryTests(Case):
         for figures in (OSError('no sysctl'),ValueError('unreadable')):
             self.figures=figures
             self.assertIn('request',self.run_worker())
+
+    def test_elsewhere_than_macos_nothing_is_read_and_the_run_goes_on(self):
+        self.figures=(4,1,8*2**30)
+        with patch.object(guard.sys,'platform','linux'):
+            self.assertIn('request',self.run_worker())
+            self.assertEqual((guard.pressure_level(),guard.available_bytes()),(None,None))
 
     def test_the_real_reader_answers_none_rather_than_raising(self):
         with patch.object(guard,'_sysctl',REAL_SYSCTL),patch.object(guard.subprocess,'run',side_effect=OSError('missing')):
