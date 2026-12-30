@@ -97,27 +97,53 @@ def explain_unfinished(job,args,notion_state):
 
 
 def waiting_request(root,source,engine):
-    """The state of a request for this recording and engine whose result has not arrived, or None."""
+    """A request for this recording and engine that is still recorded as unfinished, or None.
+
+    Returns (its state, the cache identity it was made under, whether its response is already stored).
+    """
     found=[]
     for state in Path(root).glob('.asr-cache/*/pending.json'):
         try:
             pending=json.loads(state.read_text(encoding='utf-8'))
             identity=json.loads((state.parent/'source.json').read_text(encoding='utf-8'))
-            if identity['contract']['model']==engine and set(pending)-{'file'}:found.append((pending,identity['source_sha256']))
+            if identity['contract']['model']==engine and set(pending)-{'file'}:
+                found.append((pending,identity,state.parent/'0.json'))
         except (OSError,ValueError,KeyError,TypeError):continue
     if not found or not source or not Path(source).is_file():return None
     sha=file_sha(source)
-    return next((pending for pending,source_sha in found if source_sha==sha),None)
+    for pending,identity,saved in found:
+        if identity.get('source_sha256')!=sha:continue
+        try:response=json.loads(saved.read_text(encoding='utf-8'))
+        except (OSError,ValueError):response={}
+        stored=any(pending.get(key) and response.get(field)==pending[key] for key,field in
+                   (('rid','rid'),('interaction_id','id'),('transcription_id','transcription_id')))
+        return pending,identity['contract'],stored
+    return None
 
 
-def warn_waiting(pending):
+def warn_waiting(job,waiting):
+    """Say how to go on from an unfinished request without paying for more than has to be."""
+    pending,contract,stored=waiting
     request=next((pending[key] for key in ('rid','interaction_id','transcription_id') if pending.get(key)),None)
-    if request:
-        print(f'\n[WARN] 이 녹음의 요청({request})이 아직 끝나지 않은 채 남아 있고, 저장된 전사는 그 이전 것입니다. 결과를 받으려면 같은 '
-              '명령에 --force를 붙이세요 (같은 설정이면 다시 보내지 않고 이어받습니다).')
+    named=f'요청({request})' if request else '요청'
+    head=f'\n[WARN] 이 녹음의 {named}이 끝나지 않은 상태로 남아 있고, 저장된 전사는 이 요청의 결과가 아닙니다.'
+    # Another language is another request: without it the advice would send, and bill, a new one.
+    language=''
+    if contract['model'].startswith('daglo/'):
+        from src.core.speech.daglo import LANGUAGES
+        code=(contract.get('options') or {}).get('language')
+        language=next((' --language '+short for short,full in LANGUAGES.items() if full==code),'')
+    if stored:
+        print(f'{head} 응답은 이미 저장돼 있습니다. 다시 보내지 않고 만들려면 scr repair {job["id"]} 를 실행하세요.')
+    elif pending.get('failed'):
+        print(f'{head} 서비스가 이 파일을 거절했습니다({pending["failed"]}). 파일을 고치거나, 같은 파일을 다시 보내려면 '
+              f'--force --discard-pending{language}을 붙이세요 (다시 과금됩니다).')
+    elif request:
+        print(f'{head} 결과를 받으려면 같은 명령에 --force{language}를 붙이세요 (같은 설정이면 다시 보내지 않고 이어받습니다).')
+    elif pending.get('file_id'):
+        print(f'{head} 업로드까지만 기록돼 있습니다. 같은 명령에 --force를 붙이면 그 업로드로 이어갑니다.')
     else:
-        print('\n[WARN] 결과를 알 수 없어 끝나지 않은 요청이 남아 있고, 저장된 전사는 그 이전 것입니다. 과금됐을 수 있습니다. '
-              '다시 보내려면 --force --discard-pending을 붙이세요.')
+        print(f'{head} 결과를 알 수 없으며 과금됐을 수 있습니다. 다시 보내려면 --force --discard-pending{language}을 붙이세요.')
 
 
 def back_up(paths):
@@ -448,10 +474,11 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     if retranslate:
         print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 전사를 다시 실행합니다")
 
-    if existing_job and existing_job.get('transcription_completed') and not args.force:
-        pending = waiting_request(config.TRANSCRIPT_PATH,
-                                  input_path if is_local_file else existing_job.get('download_path'), args.engine)
-        if pending: warn_waiting(pending)
+    def report_waiting():
+        if existing_job and existing_job.get('transcription_completed') and not args.force:
+            waiting = waiting_request(config.TRANSCRIPT_PATH,
+                                      input_path if is_local_file else existing_job.get('download_path'), args.engine)
+            if waiting: warn_waiting(existing_job, waiting)
 
     # A run stopped after its response arrived leaves a saved transcript older than that response.
     unfinished = None
@@ -488,6 +515,10 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 print('\n[INFO] 끝내지 못한 화자 단계를 저장된 전사 응답으로 다시 합니다 (요약은 다시 만들지 않습니다)')
             elif respeaker:
                 print('\n[INFO] 화자 설정이 바뀌어 저장된 전사 응답으로 화자 단계만 다시 합니다 (요약은 다시 만들지 않습니다)')
+
+    # A run that goes back through the request takes up what is waiting itself: what is left is reported after it.
+    if not (retranslate or respeaker):
+        report_waiting()
 
     if existing_job:
         job_id = existing_job['id']
@@ -645,6 +676,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                     )
             except gemini.NeedsPayment as error:
                 print(f'[INFO] {error}')
+                report_waiting()
                 # The run stops here, so say what else was asked for and is still missing.
                 undone=[name for name,wanted in (
                     ('요약',args.summary and not existing_job.get('summary_completed')),
@@ -844,6 +876,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             db.update_job_status(job_id, 'partial' if asr_issues or failed_stages else 'completed', str(transcript_path), summary_text)
 
         drop_unchanged(copies)
+        if retranslate or respeaker:
+            report_waiting()
 
         # Clean up temp audio if not keeping
         if not is_local_file and not asr_issues and not failed_stages and not args.audio and audio_file and Path(audio_file).exists():
