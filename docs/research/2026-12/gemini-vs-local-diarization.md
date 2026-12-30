@@ -7,14 +7,21 @@ implemented. Script: `scripts/compare_gemini_diarization.py`. No audio is in the
 
 - **No overall winner on the transcript metrics with this sample.** The 95% interval of the per-clip
   difference includes zero for both local systems, on both word metrics.
-- **AMI meetings (natural, overlapping): Gemini's own diarization had the lower cpWER on all 4 clips**
-  (mean 18.4 against 22.1 for Nemotron 3 and 25.7 for pyannote). Away from overlaps, Nemotron 3 gave
-  slightly fewer words the wrong speaker (mean 0.5% against 1.3%).
+- **AMI meetings (natural, overlapping): Gemini's own labels had the lower cpWER on all 4 clips** (mean
+  18.4 against 22.1 for Nemotron 3 and 25.7 for pyannote). **This does not show that Gemini's speaker
+  timeline is better.** In a control that joins the B words to Gemini's segments by the same rule as
+  the local timelines, the mean is 21.5, close to Nemotron 3's 22.1. Most of the 3.7 point gap between
+  A and Nemotron 3 therefore comes from Gemini labelling its words directly and/or from recognition
+  differences between the A and B requests, not from better speaker timelines. The two causes were not
+  separated. Away from overlaps, Nemotron 3 gave slightly fewer words the wrong speaker (mean 0.5%
+  against 1.3%).
 - **Korean composites (synthetic, no overlap): both local systems had fewer errors on all 3 clips**, by
-  a wide margin on one (ko4: cpWER 19.7 against 57.7). Gemini miscounted speakers on all three (3/2,
-  3/4, 11/8).
-- A hybrid would not be a clear gain on meeting audio. It did better on the Korean clips, but spliced
-  read sentences are not a conversation, so that does not yet show a gain for Korean meetings.
+  a wide margin on one (ko4: cpWER 19.7 against 57.7). The control is as bad as A there (mean 41.6
+  against 42.7), so the errors are in Gemini's speaker decisions. Gemini miscounted speakers on all
+  three (3/2, 3/4, 11/8).
+- For words joined after the fact, which is what a hybrid would do, the local timelines were about as
+  good as Gemini's on meeting audio and much better on the Korean composites. Spliced read sentences
+  are not a conversation, so that does not yet show a gain for Korean meetings.
 
 ## Data
 
@@ -46,6 +53,8 @@ not changed afterwards.
   `mlx-community/Nemotron-3-Diarization@59ed2dbf`, threshold 0.5) or pyannote community-1 (segmentation
   step 0.2), joined with `assign_speakers` of `feat/local-engines` (8ce009d plus uncommitted worker
   changes) on the one-speaker-at-a-time view, which is what the local engine writes.
+- **Control** ("B: Gemini segments"): the B words joined with Gemini's segments from A by the same
+  `assign_speakers` rule. It separates the timeline from the way words get their labels.
 - **C**: DER of the local timelines (full and one-speaker) and of Gemini's segments, built as runs of one
   speaker's words with gaps of at most 1.0 s.
 
@@ -56,28 +65,28 @@ No language hint and no speaker count was given to anything. One run per conditi
 cpWER: word errors after joining each speaker's words and pairing speakers optimally. It counts
 recognition errors and attribution errors, overlapped speech included.
 
-| clip | A: Gemini | B: Nemotron 3 | B: pyannote |
-|---|---|---|---|
-| ES2004a | **20.6** | 21.8 | 26.2 |
-| IS1009c | **14.1** | 16.7 | 19.4 |
-| TS3003d | **17.0** | 18.7 | 22.0 |
-| EN2002a | **21.7** | 31.0 | 35.3 |
-| ko2 | 33.1 | **26.4** | 27.0 |
-| ko4 | 57.7 | **19.7** | 20.6 |
-| ko8 | 37.2 | **31.1** | 33.4 |
+| clip | A: Gemini | B: Gemini segments (control) | B: Nemotron 3 | B: pyannote |
+|---|---|---|---|---|
+| ES2004a | **20.6** | 22.2 | 21.8 | 26.2 |
+| IS1009c | **14.1** | 15.7 | 16.7 | 19.4 |
+| TS3003d | **17.0** | 18.6 | 18.7 | 22.0 |
+| EN2002a | **21.7** | 29.5 | 31.0 | 35.3 |
+| ko2 | 33.1 | 32.6 | **26.4** | 27.0 |
+| ko4 | 57.7 | 55.5 | **19.7** | 20.6 |
+| ko8 | 37.2 | 36.7 | **31.1** | 33.4 |
 
 Word speaker error: of the recognised words whose midpoint has exactly one reference speaker, the share
 given to the wrong one. Overlaps and non-speech are left out.
 
-| clip | A: Gemini | B: Nemotron 3 | B: pyannote |
-|---|---|---|---|
-| ES2004a | 1.2 | 1.0 | 1.9 |
-| IS1009c | 0.4 | 0.3 | 2.1 |
-| TS3003d | 1.3 | 0.1 | 0.9 |
-| EN2002a | 2.3 | 0.8 | 3.2 |
-| ko2 | 3.4 | 0.0 | 0.5 |
-| ko4 | 19.7 | 0.0 | 0.6 |
-| ko8 | 7.1 | 4.6 | 6.2 |
+| clip | A: Gemini | B: Gemini segments (control) | B: Nemotron 3 | B: pyannote |
+|---|---|---|---|---|
+| ES2004a | 1.2 | 1.2 | 1.0 | 1.9 |
+| IS1009c | 0.4 | 0.3 | 0.3 | 2.1 |
+| TS3003d | 1.3 | 0.9 | 0.1 | 0.9 |
+| EN2002a | 2.3 | 4.6 | 0.8 | 3.2 |
+| ko2 | 3.4 | 3.2 | 0.0 | 0.5 |
+| ko4 | 19.7 | 19.6 | 0.0 | 0.6 |
+| ko8 | 7.1 | 7.3 | 4.6 | 6.2 |
 
 Paired differences, local minus Gemini, 7 clips (mean, 95% t interval):
 
@@ -89,9 +98,25 @@ Paired differences, local minus Gemini, 7 clips (mean, 95% t interval):
 Nemotron 3 had the lower word speaker error on all 7 clips, but on the AMI clips by 0.1 to 1.5 points,
 which is no larger than the spread between those clips (0.4 to 2.3 for Gemini).
 
-The two metrics disagree on AMI. The likely reason is overlapped speech, which only cpWER counts: a
-one-speaker timeline gives all words at one instant to one person, while Gemini labels words itself.
-This was not tested separately.
+AMI means, A / control / Nemotron 3 / pyannote: cpWER 18.4 / 21.5 / 22.1 / 25.7, word speaker error
+1.3 / 1.8 / 0.5 / 2.0. Korean means: cpWER 42.7 / 41.6 / 25.7 / 27.0.
+
+cpWER counts overlapped speech and word speaker error does not. Whether overlap is why A does better on
+cpWER was not tested.
+
+### Denominators
+
+No word of any condition was left without a speaker. Words without one would be paired with nobody.
+
+| clip | reference words (cpWER) | words counted for word speaker error: A / control and local | reference speech in s (DER), collar 0 / 0.25 |
+|---|---|---|---|
+| ES2004a | 1090 | 737 / 722 | 394.1 / 271.2 |
+| IS1009c | 926 | 782 / 776 | 321.0 / 274.8 |
+| TS3003d | 996 | 768 / 763 | 388.6 / 296.5 |
+| EN2002a | 1667 | 950 / 976 | 494.5 / 349.1 |
+| ko2 | 481 | 440 / 441 | 215.2 / 200.7 |
+| ko4 | 710 | 695 / 689 | 323.6 / 299.6 |
+| ko8 | 935 | 870 / 877 | 432.3 / 401.8 |
 
 Korean cpCER (spacing ignored): ko2 15.7 / 8.6 / 9.2, ko4 43.4 / 4.7 / 6.0, ko8 21.7 / 14.7 / 17.1
 (Gemini / Nemotron 3 / pyannote).
@@ -180,6 +205,9 @@ GEMINI_API_KEY=... python scripts/compare_gemini_diarization.py gemini OUT --cap
 # local systems write OUT/local/<system>/ and OUT/local-exclusive/<system>/
 python scripts/compare_gemini_diarization.py score OUT --merge PATH_TO/src/core/speech/local/merge.py
 ```
+
+The requests of condition A set `provider_options.gemini.builtin_diarization`, which the engine now
+requires for Gemini's own diarization.
 
 `BENCH/ami` is what `benchmark_local.py data` and `mix` of `feat/local-engines` produce. `AMI_TEXT.json`
 holds `{"revision": ..., "rows": [{meeting_id, text, begin_time, end_time, speaker_id}]}` from the

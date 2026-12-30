@@ -147,7 +147,8 @@ def gemini(out,cap):
             ledger.append({'clip':clip['clip'],'condition':condition,'minutes':round(clip['seconds']/60,3),'usd':round(usd,5)})
             ledger_path.write_text(json.dumps(ledger,indent=1))
             print(f'[cost] {clip["clip"]} {condition}: ${usd:.4f}; total ${total+usd:.4f}',flush=True)
-            result=single_request(config,out/(clip['clip']+'.wav'),MODEL,{'diarize':diarize},'gemini',diarize,True)
+            options={'diarize':diarize,**({'provider_options':{'gemini':{'builtin_diarization':True}}} if diarize else {})}
+            result=single_request(config,out/(clip['clip']+'.wav'),MODEL,options,'gemini',diarize,True)
             target.parent.mkdir(exist_ok=True)
             target.write_text((Path(result.asr_cache)/'0.json').read_text(encoding='utf-8'),encoding='utf-8')
     print(f'spent at list price ${sum(e["usd"] for e in ledger):.4f}')
@@ -160,25 +161,34 @@ def normalise(text):
     return re.sub(r"[^\w\s']",' ',text).split()
 
 
+def streams(items):
+    """{speaker: words} of [(speaker, text)]. Words without a speaker belong to no stream."""
+    result={}
+    for speaker,text in items:
+        if speaker is not None:result.setdefault(speaker,[]).extend(normalise(text))
+    return result
+
+
 def cpwer(reference,hypothesis,characters=False):
-    """reference/hypothesis: [(speaker, text)] in time order. Errors over the best speaker pairing."""
+    """(errors over the best speaker pairing in %, reference words or characters).
+
+    reference/hypothesis: [(speaker, text)] in time order. A word without a speaker is paired with
+    nobody, so the reference word it stood for counts as missing.
+    """
     import numpy as np
     from rapidfuzz.distance import Levenshtein
     from scipy.optimize import linear_sum_assignment
-    def streams(items):
-        result={}
-        for speaker,text in items:result.setdefault(speaker,[]).extend(normalise(text))
-        return [''.join(v) if characters else v for v in result.values()]
-    ref,hyp=streams(reference),streams(hypothesis)
+    def units(items):return [''.join(v) if characters else v for v in streams(items).values()]
+    ref,hyp=units(reference),units(hypothesis)
+    empty='' if characters else []
     size=max(len(ref),len(hyp))
     cost=np.zeros((size,size))
     for i in range(size):
         for j in range(size):
-            a=ref[i] if i<len(ref) else ([] if not characters else '')
-            b=hyp[j] if j<len(hyp) else ([] if not characters else '')
-            cost[i,j]=Levenshtein.distance(a,b)
+            cost[i,j]=Levenshtein.distance(ref[i] if i<len(ref) else empty,hyp[j] if j<len(hyp) else empty)
     rows,columns=linear_sum_assignment(cost)
-    return 100*cost[rows,columns].sum()/sum(len(r) for r in ref)
+    length=sum(len(r) for r in ref)
+    return 100*cost[rows,columns].sum()/length,length
 
 
 def wer(reference,hypothesis):
@@ -187,20 +197,28 @@ def wer(reference,hypothesis):
     return 100*Levenshtein.distance(ref,hyp)/max(1,len(ref))
 
 
-def word_speaker_error(words,turns):
-    """Share of words given the wrong speaker, among those whose midpoint has exactly one reference speaker."""
-    import numpy as np
-    from scipy.optimize import linear_sum_assignment
+def speaker_pairs(words,turns):
+    """([(reference speaker, given speaker)] of words with exactly one reference speaker at their
+    midpoint, how many of those were given none)."""
     pairs=[]
     for word in words:
         middle=(word['start']+word['end'])/2
         active={t['speaker'] for t in turns if t['start']<=middle<t['end']}
         if len(active)==1:pairs.append((active.pop(),word['speaker']))
-    refs=sorted({r for r,_ in pairs});hyps=sorted({str(h) for _,h in pairs})
+    return pairs,sum(h is None for _,h in pairs)
+
+
+def word_speaker_error(words,turns):
+    """(share of those words given the wrong speaker or none, words counted, words given none)."""
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+    pairs,unlabelled=speaker_pairs(words,turns)
+    named=[(r,str(h)) for r,h in pairs if h is not None]
+    refs=sorted({r for r,_ in named});hyps=sorted({h for _,h in named})
     table=np.zeros((len(refs),len(hyps)))
-    for r,h in pairs:table[refs.index(r),hyps.index(str(h))]+=1
+    for r,h in named:table[refs.index(r),hyps.index(h)]+=1
     rows,columns=linear_sum_assignment(table,maximize=True)
-    return 100*(1-table[rows,columns].sum()/max(1,len(pairs))),len(pairs)
+    return 100*(1-table[rows,columns].sum()/max(1,len(pairs))),len(pairs),unlabelled
 
 
 def der(truth,turns,seconds,collar):
@@ -216,12 +234,14 @@ def der(truth,turns,seconds,collar):
         annotation(truth),annotation(turns),uem=Timeline([Segment(0,seconds)]),detailed=True)
     total=parts['total']
     return {'der':100*parts['diarization error rate'],'miss':100*parts['missed detection']/total,
-            'false_alarm':100*parts['false alarm']/total,'confusion':100*parts['confusion']/total}
+            'false_alarm':100*parts['false alarm']/total,'confusion':100*parts['confusion']/total,
+            'reference_seconds':total}
 
 
 def gemini_words(path):
     from src.core.speech.gemini import _tokens
     tokens,_=_tokens(json.loads(Path(path).read_text(encoding='utf-8'))['steps'])
+    if any(t.get('mismatch') for t in tokens):raise SystemExit(f'{path}: the annotations do not spell the text')
     return [{'text':t['text'],'start':t['start_ms']/1000,'end':t['end_ms']/1000,'speaker':t['speaker']} for t in tokens]
 
 
@@ -246,6 +266,8 @@ def score(out,merge_path):
         reference=[(u['speaker'],u['text']) for u in said]
         a=gemini_words(out/'gemini/A'/(name+'.json'));b=gemini_words(out/'gemini/B'/(name+'.json'))
         joined={'gemini':a};timelines={'gemini segments':segments(a)}
+        # Control: the text of B with Gemini's own timeline, joined by the same rule as the local ones.
+        joined['gemini segments']=merge.assign_speakers(b,segments(a))
         for system in systems:
             # Words are joined to the one-speaker view, as the local engine does; DER is shown for both views.
             exclusive=read_rttm(out/'local-exclusive'/system/(name+'.rttm'))
@@ -258,11 +280,14 @@ def score(out,merge_path):
                 'A_vs_B':wer([w['text'] for w in b],[w['text'] for w in a]),
                 'words_A':len(a),'words_B':len(b)},'words':{},'timeline':{}}
         for system,words in joined.items():
-            error,counted=word_speaker_error(words,truth)
+            error,counted,unlabelled=word_speaker_error(words,truth)
             hypothesis=[(w['speaker'],w['text']) for w in words]
-            row['words'][system]={'cpwer':cpwer(reference,hypothesis),'word_speaker_error':error,'counted':counted,
+            rate,length=cpwer(reference,hypothesis)
+            row['words'][system]={'cpwer':rate,'reference_words':length,'word_speaker_error':error,'counted':counted,
+                                  'unlabelled':unlabelled,
                                   'speakers_found':len({w['speaker'] for w in words if w['speaker'] is not None})}
-            if clip['language']=='ko':row['words'][system]['cpcer']=cpwer(reference,hypothesis,True)
+            if clip['language']=='ko':
+                row['words'][system]['cpcer'],row['words'][system]['reference_characters']=cpwer(reference,hypothesis,True)
         for system,turns in timelines.items():
             row['timeline'][system]={'speakers_found':len({t['speaker'] for t in turns}),
                 **{f'collar_{c}':der(truth,turns,clip['seconds'],c) for c in (0.0,0.25)}}
@@ -272,7 +297,7 @@ def score(out,merge_path):
 
 
 def report(results,systems):
-    names=['gemini',*systems]
+    names=['gemini','gemini segments',*systems]
     for metric in ('word_speaker_error','cpwer'):
         print(f'\n{metric} (%)\n| clip | ref spk | '+' | '.join(names)+' |')
         print('|---|---|'+'---|'*len(names))
@@ -288,6 +313,12 @@ def report(results,systems):
             half=t*deviation/len(paired)**0.5
             print(f'{system} minus gemini: mean {mean:+.1f}, sd {deviation:.1f}, 95% CI [{mean-half:+.1f}, {mean+half:+.1f}], '
                   f'gemini lower on {sum(p>0 for p in paired)}/{len(paired)} clips')
+    print('\ndenominators\n| clip | reference words (cpWER) | words counted for word error, without a speaker | reference speech s (DER, collar 0 / 0.25) |')
+    for clip,row in results.items():
+        timeline=next(iter(row['timeline'].values()))
+        print(f'| {clip} | {row["words"]["gemini"]["reference_words"]} | '
+              +', '.join(f'{s} {v["counted"]}, {v["unlabelled"]}' for s,v in row['words'].items())
+              +f' | {timeline["collar_0.0"]["reference_seconds"]:.1f} / {timeline["collar_0.25"]["reference_seconds"]:.1f} |')
     print('\nDER (%) miss/false alarm/confusion, speakers found')
     for clip,row in results.items():
         for system,value in row['timeline'].items():
