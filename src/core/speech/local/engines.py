@@ -53,10 +53,10 @@ ENGINES = {engine.model: engine for engine in (
                     'commit': 'c2e03f26442ab2e4b9e14c3919a85eede2f86d84'}),
     # The system reports which locales it has; the helper refuses the others.
     Engine('local/apple-speech', 'apple', 'apple.swift', language_required=True),
-    Engine('local/cohere-transcribe-2', 'cohere', 'cohere.py', languages=COHERE_LANGUAGES,
+    Engine('local/cohere-transcribe-2', 'mlx-audio', 'cohere.py', languages=COHERE_LANGUAGES,
            language_required=True, checkpoint='mlx-community/cohere-transcribe-2.0-8bit',
            revision='062c60e1cbad7fdb2591235b569fb8ba6b709f8b'),
-    Engine('local/cohere-transcribe-2-nano', 'cohere', 'cohere.py', languages=COHERE_LANGUAGES,
+    Engine('local/cohere-transcribe-2-nano', 'mlx-audio', 'cohere.py', languages=COHERE_LANGUAGES,
            language_required=True, checkpoint='mlx-community/cohere-transcribe-2.0-nano-8bit',
            revision='a672c2ff33b580749bd81473b4526a1a0b021e9f'),
 )}
@@ -65,6 +65,9 @@ LOCAL_MODELS = tuple(ENGINES)
 
 DIARIZATION_CHECKPOINT = 'pyannote/speaker-diarization-community-1'
 DIARIZATION_REVISION = '3533c8cf8e369892e6b79ff1bf80f7b0286a54ee'
+# MLX conversion of nvidia/Nemotron-3-Diarization (OpenMDW-1.1).
+NEMOTRON_CHECKPOINT = 'mlx-community/Nemotron-3-Diarization'
+NEMOTRON_REVISION = '59ed2dbfc1346dcea9d423c71306a3a2499c568f'
 
 
 def check_language(engine, language):

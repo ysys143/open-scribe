@@ -108,7 +108,7 @@ def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
     from src.core.speech.labels import label_units,DiarizedText,digest,with_translation
     from src.core.speech.audio import format_timestamp
     from src.core.speech.checkpoint import ASRResult
-    parts=[];turns=[];spans=[];issues=[];position=0
+    parts=[];turns=[];spans=[];issues=[];position=0;overlaps=None
     for index,raw in raws:
         data=adapter.normalize(raw);text=data['text'];offset=index*chunk_seconds
         if not text.strip():
@@ -119,16 +119,25 @@ def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
             labelled=label_units(data,index,offset,timestamps,format_timestamp,speakers=diarize)
             rendered=labelled[0] if labelled else with_translation(
                 (f'[{format_timestamp(offset)}] ' if timestamps else '')+text,text,data.get('translation'))
+        if labelled and diarize and data.get('overlaps') is not None:
+            # Only engines with a local diarizer report overlaps; for the others nothing here runs.
+            from src.core.speech.overlap import mark
+            marked,marked_spans=mark(labelled[0],labelled[2],data.get('words') or [],data['overlaps'],
+                                     (lambda seconds:format_timestamp(offset+seconds)) if timestamps else None)
+            rendered=marked;labelled=(marked,labelled[1],marked_spans)
+            overlaps=(overlaps or [])+[{'start':offset+o['start'],'end':offset+o['end'],
+                                        'speakers':[f'chunk{index}/{s}' for s in o['speakers']]} for o in data['overlaps']]
         if labelled and diarize:
             turns.extend(labelled[1]);spans.extend({**s,'start':s['start']+position,'end':s['end']+position} for s in labelled[2])
         else:
             turns.append({'id':f'chunk{index}:unlabelled','speaker':None,'text':rendered})
             if diarize and text.strip():issues.append({'code':'diarization_missing','chunk':index})
+        if data.get('speaker_limit_reached'):issues.append({'code':'speaker_limit_reached','chunk':index})
         parts.append(rendered);position+=len(rendered)+1
     text='\n'.join(parts)
     result=DiarizedText(text,{'version':2,'engine':model,'text_sha256':digest(text),'turns':turns,'spans':spans}) if spans else ASRResult(text)
     result.asr_issues=issues
-
+    if overlaps is not None and spans:result.speaker_context['overlaps']=overlaps
     return result
 
 

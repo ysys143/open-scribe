@@ -1,0 +1,123 @@
+"""Local speaker separation on its own: for the local engines and for any engine that returns word times.
+
+A hosted engine uses it like this:
+
+    check_diarization(options)                  # before anything is uploaded; raises with the setup command
+    ... transcribe, and save the paid response ...
+    found = add_speakers(audio, words, options)  # words: [{'text', 'start', 'end'}], seconds
+    data = {'text': text, 'words': found['words'], 'overlaps': found['overlaps'], ...}
+
+and passes `data` to adapters.assemble, which writes the speakers and the [겹침] markers.
+Call it once on the whole recording: speaker ids are only stable within one call.
+The diarizer's result is saved per audio and setting, so a rerun costs nothing.
+
+options is the ASR options dictionary; the settings are under provider_options.local.
+"""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from src.core.config.document import load_settings
+from src.core.speech.checkpoint import file_sha, write_json
+from src.core.speech.local import runtime
+from src.core.speech.local.engines import (DIARIZATION_REVISION, NEMOTRON_CHECKPOINT, NEMOTRON_REVISION)
+from src.core.speech.local.merge import assign_speakers
+from src.core.speech.overlap import overlap_intervals
+
+# Measured choices; see docs/local-engines.md. stages.asr.options.provider_options.local overrides them.
+DEFAULTS = {'diarizer': 'nemotron-3', 'overlap_min_seconds': 0.5, 'overlap_merge_gap': 0.5,
+            # Used by community-1 only.
+            'device': 'mps', 'segmentation_step': 0.2, 'segmentation_batch_size': 8, 'embedding_batch_size': 8}
+SPEAKER_HINTS = ('num_speakers', 'min_speakers', 'max_speakers')
+# Diarizer name: (runtime that `local setup` prepares, worker file, revision, settings that reach the worker).
+DIARIZERS = {
+    'nemotron-3': (runtime.DIARIZE, 'nemotron.py', NEMOTRON_REVISION, ()),
+    'community-1': (runtime.PYANNOTE, 'pyannote.py', DIARIZATION_REVISION,
+                    ('device', 'segmentation_step', 'segmentation_batch_size', 'embedding_batch_size')
+                    + SPEAKER_HINTS),
+}
+
+
+def diarization_options(options):
+    chosen = dict(((options or {}).get('provider_options') or {}).get('local') or {})
+    unknown = set(chosen) - set(DEFAULTS) - set(SPEAKER_HINTS)
+    if unknown:
+        raise ValueError('unknown provider_options.local setting: ' + ', '.join(sorted(unknown)))
+    result = {**DEFAULTS, **chosen}
+    if result['diarizer'] not in DIARIZERS:
+        raise ValueError('unknown diarizer: ' + str(result['diarizer']) + '; choose ' + ' or '.join(DIARIZERS))
+    if result['diarizer'] == 'nemotron-3' and any(chosen.get(hint) for hint in SPEAKER_HINTS):
+        raise ValueError('nemotron-3 takes no speaker-count hint; use the community-1 diarizer for that')
+    return result
+
+
+def check_diarization(options=None):
+    """Raise before any work, naming the command that installs what is missing. Reads one small file."""
+    chosen = diarization_options(options)
+    if not shutil.which('ffmpeg'):
+        raise runtime.LocalRuntimeError('ffmpeg is required for local diarization')
+    runtime.ready(DIARIZERS[chosen['diarizer']][0])
+    return chosen
+
+
+def decode_audio(source, target):
+    subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-y', '-i', str(source), '-vn', '-ar', '16000', '-ac', '1',
+                    '-c:a', 'pcm_s16le', str(target)], check=True, capture_output=True)
+
+
+def result_identity(chosen):
+    """What, besides the audio, decides the diarizer's output and what is derived from it."""
+    return {**chosen, 'revision': DIARIZERS[chosen['diarizer']][2]}
+
+
+def _worker_result(audio, chosen):
+    name, script, _, keys = DIARIZERS[chosen['diarizer']]
+    record = runtime.ready(name)
+    request = {key: chosen[key] for key in keys if key in chosen}
+    if chosen['diarizer'] == 'nemotron-3':
+        request.update(checkpoint=NEMOTRON_CHECKPOINT, revision=NEMOTRON_REVISION)
+    else:
+        request['model'] = record['model']
+    with tempfile.TemporaryDirectory(prefix='scribe-diarize-') as temporary:
+        decoded = Path(temporary) / 'audio.wav'
+        decode_audio(Path(audio), decoded)
+        return runtime.run_worker(name, runtime.command(name, script), {**request, 'audio': str(decoded)})
+
+
+def diarize(audio, options=None, cache_dir=None, refresh=False):
+    """The diarizer's turns for a whole recording, saved under cache_dir for the next run."""
+    chosen = check_diarization(options)
+    name, _, revision, keys = DIARIZERS[chosen['diarizer']]
+    identity = {'audio_sha256': file_sha(audio), 'diarizer': chosen['diarizer'], 'revision': revision,
+                'settings': {key: chosen[key] for key in keys if key in chosen},
+                'runtime': runtime.fingerprint(name)}
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    folder = Path(cache_dir) if cache_dir else Path(load_settings()['paths']['transcript']) / '.diarization-cache'
+    saved = folder / (key + '.json')
+    if saved.is_file() and not refresh:
+        return json.loads(saved.read_text(encoding='utf-8'))
+    result = _worker_result(audio, chosen)
+    write_json(saved, result)
+    return result
+
+
+def add_speakers(audio, words, options=None, cache_dir=None, refresh=False):
+    """{'words', 'overlaps', 'speaker_turns', 'speaker_limit_reached'} for words with start/end seconds.
+
+    Every word gets one speaker_id (None only when the diarizer heard nobody). overlaps are the intervals with
+    two or more speakers, taken from the view that keeps simultaneous speech.
+    """
+    chosen = diarization_options(options)
+    result = diarize(audio, options, cache_dir, refresh)
+    spoken = [{**{key: value for key, value in word.items() if key != 'speaker'}, 'speaker_id': word['speaker']}
+              for word in assign_speakers(words, result['turns'])]
+    full = 'channels' in result and result['channels_used'] >= result['channels']
+    if full:
+        print(f'[WARN] {chosen["diarizer"]} used all {result["channels"]} speaker channels. Speakers beyond that are '
+              'merged into these; use the community-1 diarizer for this recording.', flush=True)
+    return {'words': spoken, 'speaker_turns': result['turns'], 'speaker_limit_reached': full,
+            'overlaps': overlap_intervals(result.get('overlapping_turns') or [], chosen['overlap_min_seconds'],
+                                          chosen['overlap_merge_gap'])}

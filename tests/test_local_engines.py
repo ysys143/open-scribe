@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from src.core.providers.models import ASR_MODELS
 from src.core.speech.adapters import ASRResponseError, policy, single_request
-from src.core.speech.local import adapter as local_adapter, runtime
+from src.core.speech.local import diarization, runtime
 from src.core.speech.local.engines import ENGINES, TINYASR_PACKS, check_language, tinyasr_pack
 from src.core.speech.local.merge import assign_speakers, spaced_words
 
@@ -89,7 +89,7 @@ class RequestTests(unittest.TestCase):
 
     def worker(self, name, argv, request):
         self.calls.append((name, request))
-        if name == runtime.DIARIZE:
+        if name in (runtime.DIARIZE, runtime.PYANNOTE):
             return {'turns': [turn('SPEAKER_00', 0.0, 1.0), turn('SPEAKER_01', 1.0, 2.0)]}
         return {'text': ' 안녕하세요. 반갑습니다.', 'language': 'ko',
                 'words': [word(' 안녕하세요.', 0.0, 0.9), word(' 반갑습니다.', 1.1, 1.9)]}
@@ -102,7 +102,8 @@ class RequestTests(unittest.TestCase):
             return {'model': '/models/diarize'}
         with patch.object(runtime, 'ready', side_effect=ready), \
              patch.object(runtime, 'run_worker', side_effect=self.worker), \
-             patch.object(local_adapter, 'decode_audio'), \
+             patch.object(diarization, 'decode_audio'), \
+             patch.object(diarization, 'load_settings', return_value={'paths': {'transcript': str(self.root / 'out')}}), \
              patch('src.core.speech.audio.get_audio_duration', return_value=2), \
              contextlib.redirect_stdout(io.StringIO()):
             return single_request(self.config, self.source, model, options or {}, 'local', diarize, True)
@@ -112,7 +113,7 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(str(result), '[00:00] 화자 1: 안녕하세요.\n[00:01] 화자 2: 반갑습니다.')
         self.assertEqual([name for name, _ in self.calls], ['whisper-large-v3-turbo', 'diarize'])
         self.assertEqual(self.calls[0][1]['language'], 'ko')
-        self.assertEqual(self.calls[1][1]['model'], '/models/diarize')
+        self.assertIn('checkpoint', self.calls[1][1])
 
     def test_without_diarization_no_diarizer_runs(self):
         result = self.request(diarize=False)
@@ -125,15 +126,35 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.request(diarize=False)
         self.assertEqual(len(self.calls), 3)
-        self.request({'provider_options': {'local': {'num_speakers': 2}}})
-        self.assertEqual(self.calls[-1][1]['num_speakers'], 2)
-        self.assertEqual(len(self.calls), 5)
 
-    def test_a_changed_default_tuning_is_a_new_result(self):
+    def test_the_other_diarizer_is_selectable_and_takes_a_speaker_count(self):
+        self.request({'provider_options': {'local': {'diarizer': 'community-1', 'num_speakers': 2}}})
+        name, request = self.calls[-1]
+        self.assertEqual(name, 'diarize-community-1')
+        self.assertEqual((request['num_speakers'], request['model']), (2, '/models/diarize'))
+
+    def test_a_full_set_of_speaker_channels_is_reported(self):
+        original = self.worker
+
+        def full(name, argv, request):
+            result = original(name, argv, request)
+            return {**result, 'channels': 8, 'channels_used': 8} if name == runtime.DIARIZE else result
+        self.worker = full
+        result = self.request()
+        self.assertIn('speaker_limit_reached', [issue['code'] for issue in result.asr_issues])
+
+    def test_nemotron_refuses_a_speaker_count_and_unknown_names_are_refused(self):
+        for settings, message in (({'num_speakers': 3}, 'speaker-count'), ({'diarizer': 'nemo'}, 'unknown diarizer')):
+            with self.assertRaisesRegex(ValueError, message):
+                self.request({'provider_options': {'local': settings}})
+        self.assertEqual(self.calls, [])
+
+    def test_a_changed_overlap_threshold_is_a_new_result_without_diarizing_again(self):
         self.request()
-        with patch.dict(local_adapter.DIARIZATION_DEFAULTS, {'segmentation_step': 0.25}):
+        with patch.dict(diarization.DEFAULTS, {'overlap_min_seconds': 0.75}):
             self.request()
-        self.assertEqual(len(self.calls), 4)
+        self.assertEqual([name for name, _ in self.calls].count(runtime.DIARIZE), 1)
+        self.assertEqual(len(self.calls), 3)
 
     def test_missing_runtime_names_the_setup_command_and_runs_nothing(self):
         with self.assertRaisesRegex(ASRResponseError, 'scr local setup whisper-large-v3-turbo'):

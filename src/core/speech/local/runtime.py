@@ -14,13 +14,14 @@ import httpx
 from src.core.config.document import load_settings
 from src.core.speech.checkpoint import ASRResponseError, write_json
 from src.core.speech.local.engines import (DIARIZATION_CHECKPOINT, DIARIZATION_REVISION, ENGINES,
-                                           tinyasr_pack)
+                                           NEMOTRON_CHECKPOINT, NEMOTRON_REVISION, tinyasr_pack)
 
 HERE = Path(__file__).resolve().parent
 PYTHON_VERSION = '3.12'
-DIARIZE = 'diarize'
+DIARIZE = 'diarize'                          # the default diarizer (Nemotron 3); no ASR model
+PYANNOTE = 'diarize-community-1'             # the other diarizer
 # Environments that hold Python packages; tinyasr is a Rust library and apple a Swift program.
-PYTHON_RUNTIMES = ('whisper', 'cohere', DIARIZE)
+PYTHON_RUNTIMES = ('whisper', 'mlx-audio', 'pyannote')
 
 
 class LocalRuntimeError(ASRResponseError):
@@ -40,7 +41,9 @@ def setup_command(name):
 
 
 def _runtime_of(name):
-    return DIARIZE if name == DIARIZE else ENGINES['local/' + name].runtime
+    if name == DIARIZE:
+        return 'mlx-audio'
+    return 'pyannote' if name == PYANNOTE else ENGINES['local/' + name].runtime
 
 
 def fingerprint(name):
@@ -52,6 +55,8 @@ def fingerprint(name):
     if runtime == 'apple':
         parts.append((HERE / 'workers/apple.swift').read_text(encoding='utf-8'))
     if name == DIARIZE:
+        parts.append(NEMOTRON_REVISION)
+    elif name == PYANNOTE:
         parts.append(DIARIZATION_REVISION)
     else:
         engine = ENGINES['local/' + name]
@@ -200,12 +205,12 @@ def _setup_apple(languages):
 
 
 def _setup_diarize(source_directory):
-    python = _python_environment(DIARIZE)
+    python = _python_environment('pyannote')
     if source_directory:
         source = Path(source_directory).expanduser().resolve()
         if not (source / 'config.yaml').is_file():
             raise LocalRuntimeError(f'No config.yaml in {source}')
-        target = root() / DIARIZE / 'model'
+        target = root() / 'pyannote' / 'model'
         shutil.rmtree(target, ignore_errors=True)
         shutil.copytree(source, target, ignore=shutil.ignore_patterns('.cache'))
         return {'model': str(target)}
@@ -220,8 +225,11 @@ def _setup_diarize(source_directory):
 
 
 def setup(name, languages=(), source_directory=None):
-    if name == DIARIZE:
+    if name == PYANNOTE:
         record = _setup_diarize(source_directory)
+    elif name == DIARIZE:
+        _snapshot(_python_environment(_runtime_of(name)), NEMOTRON_CHECKPOINT, NEMOTRON_REVISION)
+        record = {}
     else:
         engine = ENGINES['local/' + name]
         if engine.runtime == 'tinyasr':

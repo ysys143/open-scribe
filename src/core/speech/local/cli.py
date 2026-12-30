@@ -8,7 +8,7 @@ from src.core.speech.local.engines import ENGINES
 
 
 def main(argv):
-    names = [engine.name for engine in ENGINES.values()] + [runtime.DIARIZE]
+    names = [engine.name for engine in ENGINES.values()] + [runtime.DIARIZE, runtime.PYANNOTE]
     parser = argparse.ArgumentParser(prog='scr local', description='Prepare on-device engines')
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('status', help='show which engines are ready')
@@ -16,7 +16,7 @@ def main(argv):
     prepare.add_argument('name', choices=names)
     prepare.add_argument('--language', action='append', default=[],
                          help='tinyasr and apple-speech: language to install (repeatable; default en and ko)')
-    prepare.add_argument('--from', dest='source', help='diarize: copy an existing model directory instead')
+    prepare.add_argument('--from', dest='source', help='diarize-community-1: copy an existing model directory instead')
     args = parser.parse_args(argv)
     try:
         if args.action == 'status':
