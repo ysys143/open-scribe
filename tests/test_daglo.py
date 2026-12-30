@@ -315,4 +315,67 @@ class LocalSpeakerTests(Case):
         self.assertEqual(self.api.config(),{'language':'ko-KR'})
 
 
+class CliTests(Case):
+    def cli(self):
+        """(run one CLI transcription of the recording, replay job 1 offline, the transcript folder)."""
+        from src.core.config.settings import Config
+        from src.core.presentation.cli import create_argument_parser,process_single_video
+        from src.core.providers import models
+        from src.core.speech.transcribers import modern
+        from src.core.speech import repair
+        folder=self.folder
+        config=type('TestConfig',(Config,),{'DB_PATH':folder/'jobs.db','TRANSCRIPT_PATH':folder/'out',
+            'AUDIO_PATH':folder/'audio','VIDEO_PATH':folder/'video','TEMP_PATH':folder/'tmp','COPY_TO_DOWNLOADS':False})()
+        config.TRANSCRIPT_PATH.mkdir()
+        text=config.TRANSCRIPT_PATH/'meeting.txt'
+        def run(*extra,settings=None):
+            args=create_argument_parser().parse_args([str(self.source),'--engine',MODEL,'--no-summary','--no-translate','--no-downloads',*extra])
+            start=len(self.output.getvalue())
+            with self.mocked(),patch.object(models,'settings',return_value={'stages':{'asr':{'provider':'auto','options':settings or {}}}}),\
+                 patch.object(modern,'credential',return_value=TOKEN),\
+                 patch('src.core.presentation.cli.notion.is_configured',return_value=False),\
+                 patch('src.core.speech.local.diarization.check_diarization',side_effect=lambda options:{}),\
+                 patch('src.core.speech.local.diarization.diarize',return_value=LocalSpeakerTests.FOUND):
+                self.assertTrue(process_single_video(args.input,args,config))
+            return self.output.getvalue()[start:]
+        def replay():
+            with patch.object(repair,'Config',config),contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(repair.main(['1']),0)
+            replayed=next(config.TRANSCRIPT_PATH.glob('*_job1_diarized.txt')).read_text(encoding='utf-8')
+            record=next(config.TRANSCRIPT_PATH.glob('*_job1_diarized_asr_status.json')).read_text(encoding='utf-8')
+            return replayed,json.loads(record)
+        return run,replay,text
+
+    def test_uploads_are_counted_for_each_setting_change_and_repair_replays(self):
+        run,replay,text=self.cli()
+        def count():return len(self.api.uploads)
+        run();self.assertEqual(count(),1)
+        self.assertIn('All requested tasks already completed',run());self.assertEqual(count(),1)
+        run('--language','ko');self.assertEqual(count(),1)                       # the same request as the default
+        run(settings={'diarize':False});self.assertEqual(count(),1)
+        self.assertNotIn('화자',text.read_text(encoding='utf-8'))
+        run();self.assertEqual(count(),1)
+        self.assertIn('화자',text.read_text(encoding='utf-8'))
+        run(settings={'provider_options':{'daglo':{'diarizer':'local'}}});self.assertEqual(count(),1)
+        run();self.assertEqual(count(),1)
+        run('--language','en');self.assertEqual(count(),2)
+        run('--language','en','--force');self.assertEqual(count(),3)
+        # Words heard without speakers cannot give Daglo's own: say so, and send only with --force.
+        run('--language','ja',settings={'diarize':False});self.assertEqual(count(),4)
+        self.assertIn('new Daglo request',run('--language','ja'));self.assertEqual(count(),4)
+        run('--language','ja','--force');self.assertEqual(count(),5)
+        self.assertIn('화자',text.read_text(encoding='utf-8'))
+        self.assertIn('chunk0/2',replay()[0])
+        self.assertEqual(count(),5)
+
+    def test_repair_replays_local_speakers_and_none_when_they_were_off(self):
+        run,replay,_=self.cli()
+        run(settings={'provider_options':{'daglo':{'diarizer':'local'}}})
+        replayed,record=replay()
+        self.assertIn('chunk0/b',replayed);self.assertEqual(record['issues'],[])
+        run('--force',settings={'diarize':False})
+        replayed,record=replay()
+        self.assertNotIn('chunk0/',replayed);self.assertEqual(record['issues'],[])
+
+
 if __name__=='__main__':unittest.main()

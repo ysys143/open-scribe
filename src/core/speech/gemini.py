@@ -189,12 +189,14 @@ def replayed(contract,raws,cache):
         if local and {'turns','overlaps','speaker_limit_reached'}<=set(local):
             raws=[(index,{**raw,'local_speakers':local}) for index,raw in raws]
         return raws,True
-    if contract['model']!=FILE_MODEL:return raws,False
+    strip=without_labels
+    if contract.get('provider')=='daglo':from src.core.speech.daglo import without_labels as strip
+    elif contract['model']!=FILE_MODEL:return raws,False
     made=(stored(cache,RUN) or {}).get('made')
     if made in ('off','over_limit'):return raws,False
     if contract.get('options',{}).get('speakers')=='builtin':return raws,True
     # The request did not ask Gemini for speakers: whatever labels it sent are not shown.
-    raws=[(index,without_labels(raw)) for index,raw in raws]
+    raws=[(index,strip(raw)) for index,raw in raws]
     local=stored(cache,LOCAL_SPEAKERS)
     if local and {'turns','overlaps','speaker_limit_reached'}<=set(local):
         return [(index,{**raw,'local_speakers':local}) for index,raw in raws],True
