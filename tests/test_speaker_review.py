@@ -115,4 +115,25 @@ class KeptLocalTests(F.SonioxCli):
         self.found=F.BROKEN;said=self.run_cli()
         self.assertNotIn('Soniox가 붙인',said);self.assertEqual(self.saved()[0],text)
 
+
+class MalformedTests(F.SonioxCli):
+    def test_a_result_without_turns_is_a_failed_local_step(self):
+        for bad in ({'channels':8},{'turns':[{'start':0}],'overlapping_turns':[]},[]):
+            with self.subTest(bad=bad):
+                self.setUp();self.options=self.LOCAL;self.TURNS=bad
+                said=self.run_cli()
+                self.assertIn(F.NOT_RUN,said);self.assertEqual((self.saved()[1]['speakers'],self.creates()),('fallback',1))
+
+
+class SavedResultTests(unittest.TestCase):
+    def test_an_unreadable_saved_result_is_made_again_and_a_bad_one_is_not_saved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            audio=Path(folder)/'a.wav';audio.write_bytes(b'x')
+            answers=iter([{'channels':8},{'turns':[],'overlapping_turns':[]}])
+            with patch.object(runtime,'ready',return_value={'model':'m'}),patch.object(runtime,'result_fingerprint',return_value='f'),\
+                 patch.object(diarization,'_worker_result',side_effect=lambda *a:next(answers)),\
+                 patch.object(diarization.shutil,'which',return_value='ffmpeg'):
+                with self.assertRaises(runtime.LocalRuntimeError):diarization.diarize(audio,{},cache_dir=folder)
+                self.assertEqual(diarization.diarize(audio,{},cache_dir=folder)['turns'],[])
+
 if __name__=='__main__':unittest.main()

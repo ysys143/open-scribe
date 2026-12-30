@@ -102,6 +102,17 @@ def _worker_result(audio, chosen, options):
                                   timeout=runtime.worker_limit(options or {}, decoded))
 
 
+def check_result(result):
+    """A diarizer result that can be used, or the failure of the local step."""
+    def turns(value):
+        return isinstance(value, list) and all(
+            isinstance(turn, dict) and 'speaker' in turn
+            and all(isinstance(turn.get(key), (int, float)) for key in ('start', 'end')) for turn in value)
+    if not (isinstance(result, dict) and turns(result.get('turns')) and turns(result.get('overlapping_turns') or [])):
+        raise runtime.LocalRuntimeError('The diarizer returned no readable speaker turns')
+    return result
+
+
 def diarize(audio, options=None, cache_dir=None, refresh=False):
     """The diarizer's turns for a whole recording, saved under cache_dir for the next run."""
     chosen = check_diarization(options)
@@ -116,8 +127,11 @@ def diarize(audio, options=None, cache_dir=None, refresh=False):
     folder = Path(cache_dir) if cache_dir else Path(load_settings()['paths']['transcript']) / '.diarization-cache'
     saved = folder / (key + '.json')
     if saved.is_file() and not refresh:
-        return json.loads(saved.read_text(encoding='utf-8'))
-    result = _worker_result(audio, chosen, options)
+        try:
+            return check_result(json.loads(saved.read_text(encoding='utf-8')))
+        except (ValueError, runtime.LocalRuntimeError):
+            pass  # made again below
+    result = check_result(_worker_result(audio, chosen, options))
     write_json(saved, result)
     return result
 

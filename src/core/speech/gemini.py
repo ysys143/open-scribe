@@ -199,11 +199,11 @@ def add_local_speakers(path,options,saved,refresh=False,transcript='Gemini trans
 
     Another diarizer, setting or a failure here therefore never sends or recognises the recording again.
     """
-    from src.core.speech.local.diarization import diarization_options,diarize
+    from src.core.speech.local.diarization import check_result,diarization_options,diarize
     from src.core.speech.overlap import overlap_intervals
     chosen=diarization_options(options)
     print('Separating speakers on this machine',flush=True)
-    try:found=diarize(path,options,refresh=refresh)
+    try:found=check_result(diarize(path,options,refresh=refresh))
     except (ASRResponseError,RuntimeError,ValueError,OSError,subprocess.SubprocessError) as error:
         again='run the same command again'+(' without --force' if refresh else '')
         failure=SpeakerStepError(f'Local diarization failed: {error}. The {transcript} is saved; {again} '
