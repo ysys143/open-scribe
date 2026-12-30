@@ -207,11 +207,18 @@ TinyASR은 모델이 언어 하나만 받으므로 처음·중간·끝 1분씩�
 | 시작 전 | `kern.memorystatus_vm_pressure_level`이 1(정상) |
 | 시작 전 | 사용 가능 메모리(`kern.memorystatus_level` x `hw.memsize`)가 추정 사용량 + 1 GB 이상 |
 | 실행 중 | 압박 4(critical)가 3초 간격 3번 이어지면 중단 |
+| 시작 전 | community-1: 배치 8, 4, 2, 1 가운데 추정이 들어가는 가장 큰 값(직접 지정한 값은 고정) |
 | 실행 중 | community-1: `torch.mps.set_per_process_memory_fraction`으로 추정 사용량 + 2 GB 한도 |
+| 실행 중 | community-1: 메모리 부족이면 캐시를 비우고 그 단계(분할 또는 임베딩)만 절반 배치로 반복, 1까지 |
 | 실행 중 | 전과 같은 시간 한도, nice 10 |
 
 추정 사용량은 측정한 두 점(28~36분, 2시간 8분)을 잇는 직선입니다. community-1은 2.6과 4.3 GB, Nemotron 3는 2.0과
-3.5 GB였습니다. 보호 장치를 넣고 PCM 사본을 줄인 뒤의 사용량은 다시 재지 않았습니다. MLX의 `set_memory_limit`은
+3.5 GB였습니다. 배치에 따른 증감은 아래 조정 표(step 0.1, batch 8·32·64에서 2.5·5.3·8.3 GB)에서 단계당 약 0.1 GB로
+잡았습니다. 8에서 1로 낮춰 줄어드는 양은 추정 0.7 GB입니다. 8보다 큰 값으로 시작하지 않는 이유는 batch 32가 5.3 GB로
+33x, 64가 8.3 GB로 31x여서 8의 2.5 GB, 28x와 속도 차이가 작기 때문입니다. 4, 2, 1의 메모리·시간·DER은 재지 않았습니다.
+자동으로 정한 배치 크기는 결과에 `batch_sizes`로 남기되 캐시 키에는 넣지 않으며, 직접 지정한 값은 키에 들어갑니다.
+
+보호 장치를 넣고 PCM 사본을 줄인 뒤의 사용량은 다시 재지 않았습니다. MLX의 `set_memory_limit`은
 넘겨도 swap이 남아 있으면 실패하지 않는 지침이라 Nemotron 작업에는 한도를 두지 않았습니다.
 
 hosted 엔진(Soniox, Daglo, Gemini)은 여기서 실패하면 저장한 서비스 화자 표시를 씁니다([README](../README.md)).
