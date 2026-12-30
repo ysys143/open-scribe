@@ -235,9 +235,9 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         thread=threading.Thread(target=waiting,daemon=True);thread.start()
         try:raw=adapter.request(source,model,options,enabled)
         finally:done.set();thread.join()
+        # Noted before it is stored, so no moment has the response on disk and the saved transcript unmarked.
+        if on_response and provider in ('gemini','local'):on_response(cache.root/'0.json',raw)
         cache.write(0,raw)
-        # Before anything else can be interrupted: the caller notes that its saved transcript is now behind.
-        if on_response and provider in ('gemini','local'):on_response()
         # Speakers found for an earlier response do not belong to this one.
         if provider in ('gemini','local','daglo'):
             from src.core.speech import gemini
