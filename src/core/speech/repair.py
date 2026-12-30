@@ -7,6 +7,15 @@ from src.core.speech.adapters import assemble,adapter_for
 from src.core.speech.labels import save_context,digest
 from src.core.presentation.files import sanitize_filename,copy_to_downloads
 
+def recorded_cache(transcript):
+    """The cache the job's transcript came from; one file can have several (options, translation)."""
+    if not transcript:return None
+    path=Path(transcript)
+    try:recorded=json.loads(path.with_name(path.stem+'_asr_status.json').read_text(encoding='utf-8'))['cache_path']
+    except (OSError,ValueError,KeyError):return None
+    return Path(recorded) if recorded and Path(recorded).is_dir() else None
+
+
 def main(argv):
     parser=argparse.ArgumentParser(prog='scr repair');parser.add_argument('job',type=int);parser.add_argument('--cache',type=Path)
     args=parser.parse_args(argv)
@@ -20,7 +29,8 @@ def main(argv):
         except ValueError:continue
         if str(source) in parts and any(p.endswith('/main.py') for p in parts):raise ValueError('Transcription process still running; repair deferred')
     sha=file_sha(source);candidates=[]
-    for p in ([args.cache] if args.cache else (Config.TRANSCRIPT_PATH/'.asr-cache').glob('*')):
+    cache=args.cache or recorded_cache(row['transcript_path'])
+    for p in ([cache] if cache else (Config.TRANSCRIPT_PATH/'.asr-cache').glob('*')):
         try:meta=json.loads((p/'source.json').read_text())
         except (OSError,ValueError):continue
         if meta['source_sha256']==sha and meta['contract']['model']==row['engine']:candidates.append((p,meta))

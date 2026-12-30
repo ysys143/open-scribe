@@ -225,4 +225,11 @@ class TranslationCliTests(unittest.TestCase):
             self.assertIn('All requested tasks already completed',run('--translate-to','ko'))
             self.assertIn('All requested tasks already completed',run())
             self.assertIn('→ 안녕.',(config.TRANSCRIPT_PATH/'meeting.txt').read_text(encoding='utf-8'))
+            # Two caches now exist for this file; repair must replay the one the job used.
+            from src.core.speech import repair
+            config.COPY_TO_DOWNLOADS=False
+            with patch.object(repair,'Config',config),contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(repair.main(['1']),0)
+            replayed=next(config.TRANSCRIPT_PATH.glob('*_job1_diarized.txt')).read_text(encoding='utf-8')
+            self.assertEqual(replayed,'[00:00] chunk0/1: Hi.\n  → 안녕.')
         self.assertEqual(len(creates),2)
