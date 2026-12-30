@@ -225,11 +225,19 @@ scr meeting.m4a --engine google/gemini-transcribe-live-1
 scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
 ```
 
-- `gemini-transcribe-1`은 15분 이하 녹음의 화자를 스스로 나눕니다(최대 8명 표기). 더 긴 녹음은 **화자 없이** 전사하고
-  경고를 냅니다. `diarize`를 `true`로 직접 지정했다면 화자를 빼는 대신 보내기 전에 멈춥니다.
+- `gemini-transcribe-1`은 15분 이하 녹음의 화자를 스스로 나눕니다. Google 전사 문서(Speaker diarization 절)는 최대 8명이라고
+  하지만, 실제로 11개의 화자 라벨이 돌아온 녹음이 있었으므로 상한으로 믿지 마세요.
+- 15분을 넘는 녹음은 **화자 없이** 전사하고 경고를 냅니다. 이 사실은 작업 기록에 남아 다시 실행하거나 `scr repair`를 해도
+  알려 주며, 이 때문에 작업이 `partial`이 되지는 않습니다. `diarize`를 `true`로 직접 지정했다면 화자를 빼는 대신 보내기 전에 멈춥니다.
 - 긴 녹음에도 화자가 필요하면 `stages.asr.options.provider_options.gemini.diarizer`를 `"local"`로 두거나(기본 `"builtin"`,
-  `scr local setup diarize` 필요) Soniox를 씁니다. 로컬 화자 결과는 전사 응답과 따로 저장하므로, 로컬 화자 분리를
-  바꾸거나 실패해도 Gemini 요금을 다시 내지 않습니다. 응답의 단어 주석이 본문과 맞지 않는 부분은 `화자 ?`로 표시합니다.
+  `scr local setup diarize` 필요) Soniox를 씁니다. 같은 명령을 다시 실행하면 저장한 전사 응답을 쓰고 화자 분리만 합니다.
+  응답의 단어 주석이 본문과 맞지 않는 부분은 `화자 ?`로 표시합니다.
+- 화자 설정을 바꿀 때의 과금: 로컬 화자 분리기를 바꾸거나, `diarize`를 끄거나, Gemini 라벨에서 로컬로 바꾸는 것은
+  저장한 응답을 다시 씁니다. 반대로 Gemini 라벨 없이 전사한 녹음(로컬, `diarize` 끔)에 Gemini 라벨을 받으려면 새 요청이
+  필요합니다. 이때는 저장한 전사를 그대로 두고 알리기만 하며, `--force`를 줘야 보냅니다(과금).
+- 화자 단계만 다시 할 때는 요약을 다시 만들지 않습니다. 이전 전사는 `_raw_*.txt`로 남깁니다.
+- `provider_options.gemini`의 설정은 `diarizer`, `send_speed`, `save_translated_audio`뿐이며 다른 이름은 보내기 전에
+  거절합니다.
 - 파일 모델은 올리기, 백그라운드 작업 생성, 상태 조회, 결과 저장 뒤 원격 파일과 작업 삭제 순서입니다. 끊기면 같은
   명령으로 이어받습니다. 생성 요청의 응답을 못 받은 경우는 다시 보내지 않으며, `--discard-pending`을 줘야 다시
   보냅니다(과금될 수 있음).
