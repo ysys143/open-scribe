@@ -1,0 +1,25 @@
+{
+  "name": "translation-in-pieces",
+  "kind": "common",
+  "translated": true,
+  "tokens": [
+    {"text": "Yes", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "original"},
+    {"text": ".", "speaker": "1", "start_ms": 100, "end_ms": 200, "translation_status": "original"},
+    {"text": " 네", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": ",", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": " 맞", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": "아", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": "요", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": ".", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": " Next", "speaker": "1", "start_ms": 1000, "end_ms": 1100, "translation_status": "original"},
+    {"text": ".", "speaker": "1", "start_ms": 1100, "end_ms": 1200, "translation_status": "original"},
+    {"text": " 다", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": "음", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": ".", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"}
+  ],
+  "file": [
+    ["1", "Yes.", "네, 맞아요."],
+    ["1", "Next.", "다음."]
+  ],
+  "realtime": "same"
+}
