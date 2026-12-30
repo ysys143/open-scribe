@@ -10,12 +10,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import wave
 
 import httpx
 
 from src.core.config.document import load_settings
 from src.core.speech.checkpoint import ASRResponseError, write_json
+from src.core.speech.local import guard
 from src.core.speech.local.engines import (DIARIZATION_CHECKPOINT, DIARIZATION_REVISION, ENGINES,
                                            NEMOTRON_CHECKPOINT, NEMOTRON_REVISION, TINYASR_SHA256, tinyasr_pack)
 
@@ -23,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 PYTHON_VERSION = '3.12'
 DIARIZE = 'diarize'                          # the default diarizer (pyannote community-1); no ASR model
 NEMOTRON = 'diarize-nemotron-3'              # the other diarizer: fast, at most eight speakers
+GUARDED = (DIARIZE, NEMOTRON)              # a fallback exists for these, so they are held back when memory is short
 # Environments that hold Python packages; tinyasr is a Rust library and apple a Swift program.
 PYTHON_RUNTIMES = ('whisper', 'mlx-audio', 'pyannote')
 
@@ -122,17 +125,27 @@ def command(name, script):
     return [python, '-I', str(HERE / 'workers' / script)]
 
 
+def _audio_seconds(audio):
+    try:
+        with wave.open(str(audio), 'rb') as stream:
+            return stream.getnframes() / stream.getframerate()
+    except (OSError, EOFError, wave.Error):
+        return 0  # the worker will report the unreadable file itself
+
+
 def worker_limit(options, audio):
     """Seconds a worker may take: the configured wait, plus twice the recording's length.
 
     The slowest engine measured runs several times faster than real time, so only a stuck worker reaches it.
     """
+    return int((options.get('request_timeout_seconds') or 1800) + 2 * _audio_seconds(audio))
+
+
+def _lower_priority(child):
     try:
-        with wave.open(str(audio), 'rb') as stream:
-            seconds = stream.getnframes() / stream.getframerate()
-    except (OSError, EOFError, wave.Error):
-        seconds = 0  # the worker will report the unreadable file itself
-    return int((options.get('request_timeout_seconds') or 1800) + 2 * seconds)
+        os.setpriority(os.PRIO_PROCESS, child.pid, guard.NICE)
+    except (AttributeError, OSError):
+        pass  # no such call here, or the worker is already gone
 
 
 def _wait(child, name, timeout):
@@ -149,10 +162,24 @@ def _wait(child, name, timeout):
             if signal.getsignal(signum) == signal.SIG_DFL:
                 previous[signum] = signal.signal(signum, stopped)
     try:
-        return child.wait(timeout)
-    except subprocess.TimeoutExpired:
-        raise LocalRuntimeError(f'Local {name} worker was stopped after {timeout}s; raise '
-                                'stages.asr.options.request_timeout_seconds if the recording needs longer') from None
+        deadline = None if timeout is None else time.monotonic() + timeout
+        critical = 0
+        while True:
+            left = None if deadline is None else max(0, deadline - time.monotonic())
+            step = left
+            if name in GUARDED:  # wake up to read the memory pressure
+                step = guard.POLL_SECONDS if left is None else min(guard.POLL_SECONDS, left)
+            try:
+                return child.wait(step)
+            except subprocess.TimeoutExpired:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise LocalRuntimeError(f'Local {name} worker was stopped after {timeout}s; raise '
+                                            'stages.asr.options.request_timeout_seconds if the recording needs '
+                                            'longer') from None
+            level = guard.pressure_level()
+            critical = critical + 1 if level is not None and level >= guard.CRITICAL else 0
+            if critical >= guard.CRITICAL_SAMPLES:
+                raise LocalRuntimeError(f'Local {name} worker was stopped: memory pressure stayed critical')
     finally:
         if child.poll() is None:
             child.kill()
@@ -162,7 +189,25 @@ def _wait(child, name, timeout):
 
 
 def run_worker(name, argv, request, timeout=None):
-    """Run one worker on one request and return the JSON it wrote."""
+    """Run one worker on one request and return the JSON it wrote.
+
+    A diarizer waits its turn and is not started on a machine short of memory; see guard.py.
+    """
+    if name not in GUARDED:
+        return _run_worker(name, argv, request, timeout)
+    with guard.one_at_a_time(root()) as held:
+        if not held:
+            raise LocalRuntimeError(f'Another local diarization was still running after {guard.LOCK_WAIT_SECONDS}s')
+        seconds = _audio_seconds(request.get('audio'))
+        problem = guard.memory_problem(name, seconds)
+        if problem:
+            raise LocalRuntimeError(problem)
+        if request.get('device') == 'mps':
+            request = {**request, 'gpu_memory_bytes': guard.gpu_limit_bytes(name, seconds)}
+        return _run_worker(name, argv, request, timeout)
+
+
+def _run_worker(name, argv, request, timeout):
     with tempfile.TemporaryDirectory(prefix='scribe-local-') as temporary:
         folder = Path(temporary)
         output = folder / 'result.json'
@@ -171,7 +216,11 @@ def run_worker(name, argv, request, timeout=None):
         with (folder / 'worker.log').open('w+b') as log:
             child = subprocess.Popen([*argv, str(request_path)], stdout=log, stderr=subprocess.STDOUT,
                                      env=worker_environment())
+            if name in GUARDED:
+                _lower_priority(child)
             code = _wait(child, name, timeout)
+            if code == -signal.SIGINT:  # Ctrl-C reaches the whole process group; the child may be seen first
+                raise KeyboardInterrupt
             if code != 0 or not output.is_file():
                 log.seek(0)
                 tail = log.read().decode('utf-8', 'replace').strip().splitlines()[-12:]

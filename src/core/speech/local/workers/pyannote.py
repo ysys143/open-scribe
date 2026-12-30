@@ -20,6 +20,10 @@ pipeline.segmentation_batch_size = request['segmentation_batch_size']
 pipeline.embedding_batch_size = request['embedding_batch_size']
 segmentation = pipeline._segmentation
 segmentation.step = request['segmentation_step'] * segmentation.duration
+if request['device'] == 'mps' and request.get('gpu_memory_bytes'):
+    # Past this the allocator raises and the worker fails, instead of the machine swapping. 1.7 is its default.
+    fraction = request['gpu_memory_bytes'] / torch.mps.recommended_max_memory()
+    torch.mps.set_per_process_memory_fraction(min(1.7, fraction))
 pipeline.to(torch.device(request['device']))
 hints = {key: request[key] for key in ('num_speakers', 'min_speakers', 'max_speakers') if request.get(key)}
 output = pipeline({'waveform': torch.from_numpy(samples)[None], 'sample_rate': rate}, **hints)
