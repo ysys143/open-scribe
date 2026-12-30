@@ -4,7 +4,9 @@
 
 - Add `soniox/stt-async-v6` (Soniox async file API) with speaker diarization: whole file up to 300 minutes, one labelled turn per speaker change. Configure `providers.soniox.api_key_file` / `SONIOX_API_KEY`.
 - Soniox translation: `--translate-to LANG` (or `stages.asr.options.translation_target`) adds a `→` line under each speaker turn. A saved transcript without that translation is transcribed again when the flag asks for it. Caches of other models keep their identity.
-- Upload and create requests are never retried; status and transcript reads retry transient errors. An interrupted or timed-out run resumes the same remote transcription. The remote file and transcription are deleted after the result is stored locally.
+- Transcript layout for Soniox and Scribe: one speaker label per turn, a new timestamped line at the first sentence 30s after the previous one, short interjections folded in as `(화자 2: 네)`. Continuation lines carry no speaker label.
+- `contracts/soniox` holds the shared sentence and layout rules with their test cases; other Soniox clients vendor it.
+- Upload and create requests are only sent again when Soniox refused them with 429; status and transcript reads retry transient errors. An interrupted or timed-out run resumes the same remote transcription. The remote file and transcription are deleted after the result is stored locally.
 - `settings.example.json` now uses `stages.asr.options.diarize: null`. Correction to the 0.3.2 upgrade note: `false` also turns diarization off when a diarizing model is chosen with `--engine`; use `null` (model default).
 
 ## 0.3.2 — 2026-11-24

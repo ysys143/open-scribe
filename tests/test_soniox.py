@@ -52,7 +52,8 @@ class SonioxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             result=self.run_request(server,d,{'language':'KO'})
         self.assertEqual(str(result),'[00:00] 화자 1: 안녕하세요.\n[00:01] 화자 2: 네 반갑습니다.')
-        self.assertEqual(server.bodies,[{'model':'stt-async-v6','file_id':'f1','enable_speaker_diarization':True,'language_hints':['ko']}])
+        self.assertEqual(server.bodies,[{'model':'stt-async-v6','file_id':'f1','enable_speaker_diarization':True,
+                                        'enable_language_identification':True,'language_hints':['ko']}])
         self.assertEqual(server.calls[-2:],['DELETE /transcriptions/t1','DELETE /files/f1'])
 
     def test_diarization_off_returns_plain_text(self):
@@ -92,6 +93,18 @@ class SonioxTests(unittest.TestCase):
             with self.assertRaisesRegex(ASRResponseError,'HTTP 402'):self.run_request(server,d)
         self.assertEqual(server.calls,['POST /files','POST /transcriptions','DELETE /files/f1'])
 
+    def test_rate_limited_post_is_sent_again_with_the_whole_file(self):
+        server=Server();bodies=[];inner=server.__call__
+        def limited(request):
+            if request.url.path.endswith('/files') and request.method=='POST':
+                bodies.append(request.read())
+                if len(bodies)==1:return httpx.Response(429,headers={'retry-after':'0'})
+            return inner(request)
+        with tempfile.TemporaryDirectory() as d:
+            self.run_request(limited,d)
+        self.assertEqual(len(bodies),2)
+        self.assertTrue(all(b'fixture' in body for body in bodies))
+
     def test_duration_limit_and_binding(self):
         server=Server()
         with tempfile.TemporaryDirectory() as d:
@@ -125,9 +138,10 @@ class TranslationTests(unittest.TestCase):
 
     def test_translation_follows_its_own_speaker(self):
         result=assemble([(0,TRANSLATED)],MODEL,soniox.SonioxAdapter())
+        # The short reply between speaker 1's words is folded into that paragraph.
         self.assertEqual(str(result),
-            '[00:00] chunk0/1: Hi.\n  → 안녕.\n[00:00] chunk0/2: Hello.\n  → 반가워.\n'
-            '[00:02] chunk0/1: 네.\n[00:03] chunk0/2: Bye now.\n  → 잘 가.')
+            '[00:00] chunk0/1: Hi. (chunk0/2: Hello.) 네.\n  → 안녕. (chunk0/2: 반가워.) 네.\n'
+            '[00:03] chunk0/2: Bye now.\n  → 잘 가.')
         for span in result.speaker_context['spans']:
             self.assertEqual(result[span['start']:span['end']],span['label'])
 

@@ -1,0 +1,19 @@
+{
+  "name": "translation-lines",
+  "kind": "layout",
+  "translated": true,
+  "tokens": [
+    {"text": " One.", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "original"},
+    {"text": " 하나.", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": " Two.", "speaker": "1", "start_ms": 10000, "end_ms": 10100, "translation_status": "original"},
+    {"text": " 둘.", "speaker": "1", "start_ms": 10000, "end_ms": 10100, "translation_status": "translation"},
+    {"text": " Three.", "speaker": "1", "start_ms": 31000, "end_ms": 31100, "translation_status": "original"},
+    {"text": " 셋.", "speaker": "1", "start_ms": 31000, "end_ms": 31100, "translation_status": "translation"}
+  ],
+  "file": [
+    ["1", "One.", "하나."],
+    ["1", "Two.", "둘."],
+    ["1", "Three.", "셋."]
+  ],
+  "layout": "[00:00] 화자 1: One. Two.\n  → 하나. 둘.\n[00:31] Three.\n  → 셋."
+}

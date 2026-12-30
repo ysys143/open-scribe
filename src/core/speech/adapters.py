@@ -111,10 +111,10 @@ def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
             rendered=f'[{format_timestamp(offset)}] [미전사 구간: 인식 결과 없음; 확인 필요]'
             labelled=None
         else:
-            labelled=label_units(data,index,offset,timestamps,format_timestamp) if diarize else None
+            labelled=label_units(data,index,offset,timestamps,format_timestamp,speakers=diarize)
             rendered=labelled[0] if labelled else with_translation(
                 (f'[{format_timestamp(offset)}] ' if timestamps else '')+text,text,data.get('translation'))
-        if labelled:
+        if labelled and diarize:
             turns.extend(labelled[1]);spans.extend({**s,'start':s['start']+position,'end':s['end']+position} for s in labelled[2])
         else:
             turns.append({'id':f'chunk{index}:unlabelled','speaker':None,'text':rendered})

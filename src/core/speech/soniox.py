@@ -4,7 +4,7 @@ from pathlib import Path
 import time
 import httpx
 
-from src.core.providers.models import credential
+from src.core.providers.models import _retry_after,credential
 from src.core.speech.adapters import SpeechAdapter,UploadProgress
 from src.core.speech.checkpoint import ASRResponseError,write_json
 
@@ -26,25 +26,15 @@ class SonioxAdapter(SpeechAdapter):
         if isinstance(tokens,list):
             def seconds(value):return value/1000 if isinstance(value,(int,float)) else None
             tokens=[t for t in tokens if isinstance(t,dict)]
-            translated=any(t.get('translation_status')=='translation' for t in tokens)
-            words=[];translation=[]
+            source=[t for t in tokens if t.get('translation_status')!='translation']
             # Tokens are subword pieces carrying their own spaces: join them verbatim.
-            for t in tokens:
-                text=t.get('text','');speaker=t.get('speaker');status=t.get('translation_status')
-                if status=='translation':
-                    # Trails its source chunk with zeroed timing: keep it with the same speaker's words.
-                    owner=next((w for w in reversed(words) if w['status']=='original' and w['speaker_id']==speaker),
-                               words[-1] if words else None)
-                    if owner:owner['translation']+=text
-                    translation.append(text)
-                    continue
-                # Speech already in the target language stands as its own translation.
-                copied=text if translated and status=='none' else ''
-                translation.append(copied)
-                words.append({'text':text,'start':seconds(t.get('start_ms')),'end':seconds(t.get('end_ms')),
-                              'speaker_id':speaker,'status':status,'translation':copied})
-            data={**data,'verbatim_spacing':True,'words':words}
-            if translated:data.update(text=''.join(w['text'] for w in words),translation=''.join(translation).strip())
+            data={**data,'tokens':tokens,'verbatim_spacing':True,'words':[
+                {'text':t.get('text',''),'start':seconds(t.get('start_ms')),'end':seconds(t.get('end_ms')),
+                 'speaker_id':t.get('speaker')} for t in source]}
+            if len(source)!=len(tokens):
+                data.update(text=''.join(t.get('text','') for t in source),
+                            translation=''.join(t.get('text','') for t in tokens
+                                                if t.get('translation_status') in ('translation','none')).strip())
         return super().normalize(data)
 
     def _client(self,timeout):
@@ -53,10 +43,16 @@ class SonioxAdapter(SpeechAdapter):
         return httpx.Client(headers={'Authorization':'Bearer '+key},timeout=httpx.Timeout(timeout,connect=10))
 
     def _post(self,client,endpoint,step,**kwargs):
-        # POSTs create billable resources, so they are never repeated automatically.
-        try:response=client.post(BASE_URL+endpoint,**kwargs)
-        except httpx.HTTPError as error:
-            raise ASRResponseError(f'Soniox {step} outcome uncertain ({type(error).__name__}); not retried') from None
+        # POSTs create billable resources: only a request the server refused (429) is sent again.
+        for attempt in range(len(READ_BACKOFF)+1):
+            try:response=client.post(BASE_URL+endpoint,**kwargs)
+            except httpx.HTTPError as error:
+                raise ASRResponseError(f'Soniox {step} outcome uncertain ({type(error).__name__}); not retried') from None
+            if response.status_code!=429 or attempt==len(READ_BACKOFF):break
+            wait=_retry_after(response)
+            wait=READ_BACKOFF[attempt] if wait is None else wait
+            print(f'[retry] soniox {step} rate limited; retry in {wait:g}s',flush=True)
+            time.sleep(wait)
         if response.status_code>=400:raise ASRResponseError(f'Soniox {step} HTTP {response.status_code}; not retried')
         try:return response.json()['id']
         except (ValueError,KeyError,TypeError):raise ASRResponseError(f'Soniox {step} returned no id; not retried') from None
@@ -125,11 +121,11 @@ class SonioxAdapter(SpeechAdapter):
     def _submit(self,client,path,model,options,diarize):
         with path.open('rb') as audio:
             file_id=self._post(client,'/files','upload',files={'file':(path.name,UploadProgress(audio,path.stat().st_size))})
-        body={'model':model.split('/',1)[1],'file_id':file_id,'enable_speaker_diarization':bool(diarize)}
+        body={'model':model.split('/',1)[1],'file_id':file_id,'enable_speaker_diarization':bool(diarize),
+              'enable_language_identification':True}
         if options.get('language'):body['language_hints']=[options['language'].lower()]
         if options.get('translation_target'):
-            body.update(enable_language_identification=True,
-                        translation={'type':'one_way','target_language':options['translation_target']})
+            body['translation']={'type':'one_way','target_language':options['translation_target']}
         try:transcription_id=self._post(client,'/transcriptions','create',json=body)
         except ASRResponseError:
             self._delete(client,{'file_id':file_id});raise

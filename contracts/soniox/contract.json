@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "checked": "2026-12-30",
+  "source": "https://soniox.com/docs",
+  "models": {"realtime": "stt-rt-v6", "file": "stt-async-v6"},
+  "endpoints": {"realtime": "wss://stt-rt.soniox.com/transcribe-websocket", "file": "https://api.soniox.com/v1"},
+  "limits": {"file_seconds": 18000, "speakers": 15},
+  "request": {
+    "file": ["model", "file_id", "language_hints", "enable_language_identification", "enable_speaker_diarization", "translation", "client_reference_id"],
+    "realtime": ["model", "audio_format", "sample_rate", "num_channels", "enable_endpoint_detection", "enable_language_identification", "enable_speaker_diarization", "translation", "context"],
+    "translation": {"type": "one_way", "target_field": "target_language"}
+  },
+  "errors": {"401": "auth", "402": "balance", "413": "too_large", "429": "rate_limit"},
+  "retry": {"reads_on_transient_error": true, "post_rejected_with_429": true, "post_with_unknown_outcome": false},
+  "cleanup_order": ["transcriptions", "files"],
+  "control_tokens": ["<end>", "<fin>"],
+  "sentence": {
+    "terminators": ".?!。？！",
+    "closers": "\"'”’)]",
+    "openers": "([\"'“‘",
+    "no_space_terminators": "。？！",
+    "abbreviations": ["mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "eg", "ie", "jr", "sr", "no"],
+    "number_list_max_digits": 2,
+    "max_open_seconds": 60,
+    "realtime": {"clause_marks": ",;:，、；：", "clause_min_words": 20}
+  },
+  "layout": {"paragraph_seconds": 30, "interjection_max_chars": 10, "translation_prefix": "  → ", "speaker_prefix": "화자 "}
+}

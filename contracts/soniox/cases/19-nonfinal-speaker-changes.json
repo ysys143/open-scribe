@@ -1,0 +1,12 @@
+{
+  "name": "nonfinal-speaker-changes",
+  "kind": "stream",
+  "translated": false,
+  "messages": [
+    [{"text": " Yes", "speaker": "2", "start_ms": 0, "end_ms": 100, "is_final": false}],
+    [{"text": " Yes", "speaker": "1", "start_ms": 0, "end_ms": 100, "is_final": true}, {"text": ".", "speaker": "1", "start_ms": 100, "end_ms": 200, "is_final": true}]
+  ],
+  "realtime": [
+    ["1", "Yes.", ""]
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "translated-accumulation",
+  "kind": "common",
+  "translated": true,
+  "tokens": [
+    {"text": "I", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "original"},
+    {"text": " went", "speaker": "1", "start_ms": 100, "end_ms": 200, "translation_status": "original"},
+    {"text": "나는", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": " home", "speaker": "1", "start_ms": 200, "end_ms": 300, "translation_status": "original"},
+    {"text": ".", "speaker": "1", "start_ms": 300, "end_ms": 400, "translation_status": "original"},
+    {"text": " 집에 갔다.", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": " Bye", "speaker": "1", "start_ms": 400, "end_ms": 500, "translation_status": "original"},
+    {"text": ".", "speaker": "1", "start_ms": 500, "end_ms": 600, "translation_status": "original"},
+    {"text": " 안녕.", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"}
+  ],
+  "file": [
+    ["1", "I went home.", "나는 집에 갔다."],
+    ["1", "Bye.", "안녕."]
+  ],
+  "realtime": "same"
+}

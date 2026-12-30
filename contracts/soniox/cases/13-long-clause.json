@@ -1,0 +1,38 @@
+{
+  "name": "long-clause",
+  "kind": "common",
+  "translated": false,
+  "tokens": [
+    {"text": " w1", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": " w2", "speaker": "1", "start_ms": 100, "end_ms": 200},
+    {"text": " w3", "speaker": "1", "start_ms": 200, "end_ms": 300},
+    {"text": " w4", "speaker": "1", "start_ms": 300, "end_ms": 400},
+    {"text": " w5", "speaker": "1", "start_ms": 400, "end_ms": 500},
+    {"text": " w6", "speaker": "1", "start_ms": 500, "end_ms": 600},
+    {"text": " w7", "speaker": "1", "start_ms": 600, "end_ms": 700},
+    {"text": " w8", "speaker": "1", "start_ms": 700, "end_ms": 800},
+    {"text": " w9", "speaker": "1", "start_ms": 800, "end_ms": 900},
+    {"text": " w10", "speaker": "1", "start_ms": 900, "end_ms": 1000},
+    {"text": " w11", "speaker": "1", "start_ms": 1000, "end_ms": 1100},
+    {"text": " w12", "speaker": "1", "start_ms": 1100, "end_ms": 1200},
+    {"text": " w13", "speaker": "1", "start_ms": 1200, "end_ms": 1300},
+    {"text": " w14", "speaker": "1", "start_ms": 1300, "end_ms": 1400},
+    {"text": " w15", "speaker": "1", "start_ms": 1400, "end_ms": 1500},
+    {"text": " w16", "speaker": "1", "start_ms": 1500, "end_ms": 1600},
+    {"text": " w17", "speaker": "1", "start_ms": 1600, "end_ms": 1700},
+    {"text": " w18", "speaker": "1", "start_ms": 1700, "end_ms": 1800},
+    {"text": " w19", "speaker": "1", "start_ms": 1800, "end_ms": 1900},
+    {"text": " w20", "speaker": "1", "start_ms": 1900, "end_ms": 2000},
+    {"text": " tail,", "speaker": "1", "start_ms": 2000, "end_ms": 2100},
+    {"text": " more", "speaker": "1", "start_ms": 2100, "end_ms": 2200},
+    {"text": " end", "speaker": "1", "start_ms": 2200, "end_ms": 2300},
+    {"text": ".", "speaker": "1", "start_ms": 2300, "end_ms": 2400}
+  ],
+  "file": [
+    ["1", "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 tail, more end.", ""]
+  ],
+  "realtime": [
+    ["1", "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 tail,", ""],
+    ["1", "more end.", ""]
+  ]
+}

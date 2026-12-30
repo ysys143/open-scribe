@@ -7,7 +7,7 @@ from pathlib import Path
 import tarfile
 
 ROOT=Path(__file__).resolve().parents[1]
-INCLUDE=('src','bot','scripts','tests','docs','.agents','main.py','requirements.txt','requirements.cloud.txt','settings.example.json','README.md','CHANGELOG.md','LICENSE','Makefile','Dockerfile','.dockerignore')
+INCLUDE=('src','bot','contracts','scripts','tests','docs','.agents','main.py','requirements.txt','requirements.cloud.txt','settings.example.json','README.md','CHANGELOG.md','LICENSE','Makefile','Dockerfile','.dockerignore')
 
 
 def build(version,output):
