@@ -215,7 +215,7 @@ Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄
 
 | `--engine` | 방식 | 결과 | 정가(오디오 1분, 2026-12-30) |
 |---|---|---|---|
-| `google/gemini-transcribe-1` | 파일 전체 | 단어 시각, 화자는 로컬에서 분리. 최대 8시간, 2 GB | 약 $0.0032 |
+| `google/gemini-transcribe-1` | 파일 전체 | 단어 시각, 15분 이하는 화자 분리. 최대 8시간, 2 GB | 약 $0.0032 |
 | `google/gemini-transcribe-live-1` | Live API | 문단 시각, 화자 분리 없음 | 약 $0.0064 |
 | `google/gemini-4-live-translate` | Live API | 원문과 `→` 번역. `--translate-to` 필수 | 약 $0.0368 |
 
@@ -225,11 +225,11 @@ scr meeting.m4a --engine google/gemini-transcribe-live-1
 scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
 ```
 
-- `gemini-transcribe-1`의 화자는 길이와 상관없이 이 컴퓨터의 로컬 화자 분리가 나눕니다(`scr local setup diarize`).
-  준비되지 않았으면 아무것도 보내지 않고 멈춥니다. 화자 없이 전사하려면 `stages.asr.options.diarize`를 `false`로 둡니다.
-  전사 응답과 화자 결과는 따로 저장하므로 화자 설정을 바꾸거나 화자 분리가 실패해도 Gemini 요금을 다시 내지 않습니다.
-  Gemini 자체 화자 분리(15분 이하)는 `stages.asr.options.provider_options.gemini.builtin_diarization: true`일 때만 쓰며,
-  더 긴 파일은 보내기 전에 멈춥니다. 응답의 단어 주석이 본문과 맞지 않는 부분은 `화자 ?`로 표시합니다.
+- `gemini-transcribe-1`은 15분 이하 녹음의 화자를 스스로 나눕니다(최대 8명 표기). 더 긴 녹음은 **화자 없이** 전사하고
+  경고를 냅니다. `diarize`를 `true`로 직접 지정했다면 화자를 빼는 대신 보내기 전에 멈춥니다.
+- 긴 녹음에도 화자가 필요하면 `stages.asr.options.provider_options.gemini.diarizer`를 `"local"`로 두거나(기본 `"builtin"`,
+  `scr local setup diarize` 필요) Soniox를 씁니다. 로컬 화자 결과는 전사 응답과 따로 저장하므로, 로컬 화자 분리를
+  바꾸거나 실패해도 Gemini 요금을 다시 내지 않습니다. 응답의 단어 주석이 본문과 맞지 않는 부분은 `화자 ?`로 표시합니다.
 - 파일 모델은 올리기, 백그라운드 작업 생성, 상태 조회, 결과 저장 뒤 원격 파일과 작업 삭제 순서입니다. 끊기면 같은
   명령으로 이어받습니다. 생성 요청의 응답을 못 받은 경우는 다시 보내지 않으며, `--discard-pending`을 줘야 다시
   보냅니다(과금될 수 있음).

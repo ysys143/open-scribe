@@ -62,11 +62,24 @@ def options_for(options):
     return (options.get('provider_options') or {}).get('gemini',{})
 
 
-def builtin_diarization(options):
-    value=options_for(options).get('builtin_diarization',False)
-    if not isinstance(value,bool):
-        raise ASRResponseError('stages.asr.options.provider_options.gemini.builtin_diarization must be true or false')
-    return value
+def local_diarization(options):
+    """Whether this machine separates the speakers; only when chosen, otherwise Gemini does."""
+    value=options_for(options).get('diarizer','builtin')
+    if value not in ('builtin','local'):
+        raise ASRResponseError('stages.asr.options.provider_options.gemini.diarizer must be builtin or local')
+    return value=='local'
+
+
+def speakers_for(model,options,enabled,duration):
+    """Whether this recording gets speakers. Past Gemini's own limit the default is a transcript without them, said aloud."""
+    if model!=FILE_MODEL or not enabled or local_diarization(options) or duration<=DIARIZE_MAX_SECONDS:return enabled
+    ways=('Set stages.asr.options.provider_options.gemini.diarizer to local (needs: scr local setup diarize), '
+          'or use --engine soniox/stt-async-v6')
+    limit=f'gemini-transcribe-1 separates speakers only up to 15 minutes (input is {duration/60:.1f} minutes)'
+    # An explicit request is refused rather than quietly ignored.
+    if options.get('diarize') is True:raise ASRResponseError(f'{limit}; nothing was sent. {ways}, or leave diarize unset')
+    print(f'[WARN] {limit}; this transcript will have NO speakers. {ways}.',flush=True)
+    return False
 
 
 LOCAL_SPEAKERS='local-speakers.json'
@@ -115,15 +128,15 @@ def replayed(contract,raws,cache):
     return [(index,{**raw,'local_speakers':local}) for index,raw in raws],True
 
 
-def cache_identity(options):
+def cache_identity(options,speakers):
     """Only what changes the paid response: how fast to send, how long to wait and who labels the speakers do not."""
     identity={k:v for k,v in options.items() if k not in ('request_timeout_seconds','diarize')}
     if 'provider_options' in identity:
         providers=dict(identity['provider_options'] or {});providers.pop('local',None)
-        kept={k:v for k,v in providers.pop('gemini',{}).items() if k not in ('send_speed','builtin_diarization')}
+        kept={k:v for k,v in providers.pop('gemini',{}).items() if k not in ('send_speed','diarizer')}
         if kept:providers['gemini']=kept
         identity['provider_options']=providers or None
-    if builtin_diarization(options) and options.get('diarize') is not False:identity['speakers']='builtin'
+    if speakers and not local_diarization(options):identity['speakers']='builtin'
     return identity
 
 
@@ -138,20 +151,13 @@ def prepare(model,options,diarize,duration,root):
             raise ASRResponseError('stages.asr.options.provider_options.gemini.send_speed must be a positive number')
         return GeminiLiveAdapter(Path(root))
     if duration>MAX_SECONDS:raise ASRResponseError('Input exceeds the gemini-transcribe-1 8 hour limit; not split')
-    builtin=builtin_diarization(options)
-    if not diarize:pass
-    elif not builtin:
+    local=local_diarization(options)
+    if diarize and local:
         from src.core.speech.local.diarization import check_diarization
         try:check_diarization(options)
         except (ASRResponseError,RuntimeError,ValueError) as error:
-            raise ASRResponseError(f'{error}. Speakers for gemini-transcribe-1 are separated on this machine; nothing was sent. '
-                                   'For a transcript without speakers set stages.asr.options.diarize to false') from None
-    elif duration>DIARIZE_MAX_SECONDS:
-        raise ASRResponseError(
-            f'gemini-transcribe-1 separates speakers only up to 15 minutes (input is {duration/60:.1f} minutes); nothing was sent. '
-            'Set stages.asr.options.diarize to false for a transcript without speakers, '
-            'or use --engine soniox/stt-async-v6 to keep them')
-    return GeminiAdapter(Path(root)/'pending.json',builtin and diarize)
+            raise ASRResponseError(f'{error}. provider_options.gemini.diarizer is local; nothing was sent') from None
+    return GeminiAdapter(Path(root)/'pending.json',diarize and not local)
 
 
 def _milliseconds(value):

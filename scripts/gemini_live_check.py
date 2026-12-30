@@ -101,7 +101,7 @@ def main():
         started=time.monotonic()
         try:
             options=options or {}
-            if model==gemini.FILE_MODEL:options={**options,'provider_options':{'gemini':{'builtin_diarization':True}}}
+            if model==gemini.FILE_MODEL:options={**options,'provider_options':{'gemini':{'diarizer':'builtin'}}}
             result=single_request(config,source,model,options,'gemini',policy(model,options)[2],True,True)
         except Exception as error:
             print(f'[fail] {type(error).__name__}: {error}',flush=True);return None

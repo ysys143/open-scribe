@@ -185,7 +185,7 @@ def gemini(out,cap):
             ledger.append({'clip':clip['clip'],'condition':condition,'minutes':round(clip['seconds']/60,3),'usd':round(usd,5)})
             ledger_path.write_text(json.dumps(ledger,indent=1))
             print(f'[cost] {clip["clip"]} {condition}: ${usd:.4f}; total ${total+usd:.4f}',flush=True)
-            options={'diarize':diarize,**({'provider_options':{'gemini':{'builtin_diarization':True}}} if diarize else {})}
+            options={'diarize':diarize,**({'provider_options':{'gemini':{'diarizer':'builtin'}}} if diarize else {})}
             result=single_request(config,out/(clip['clip']+'.wav'),MODEL,options,'gemini',diarize,True)
             target.parent.mkdir(exist_ok=True)
             target.write_text((Path(result.asr_cache)/'0.json').read_text(encoding='utf-8'),encoding='utf-8')

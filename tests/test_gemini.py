@@ -171,7 +171,7 @@ class Case(unittest.TestCase):
     def run_request(self,model,server,options=None,diarize=None,duration=None,refresh=False,**extra):
         options=dict(options or {})
         if model!=FILE:options.setdefault('provider_options',{'gemini':{'send_speed':20}})
-        else:options.setdefault('provider_options',{'gemini':{'builtin_diarization':True}})
+        else:options.setdefault('provider_options',{'gemini':{'diarizer':'builtin'}})
         enabled=policy(model,{**options,'diarize':diarize})[2]
         patches=[patch.object(gemini,'credential',return_value=getattr(server,'key','fixture')),patch.object(gemini,'POLL_SECONDS',0.01),patch.object(gemini,'READ_BACKOFF',(0,0)),
                  patch.object(gemini_live,'QUIET_SECONDS',0.3),contextlib.redirect_stdout(self.output)]
@@ -270,8 +270,7 @@ class FileTests(Case):
 
     def test_speaker_limit_is_refused_before_anything_is_sent(self):
         api=self.mock(Api())
-        for diarize in (None,True):
-            with self.assertRaisesRegex(ASRResponseError,'up to 15 minutes'):self.run_request(FILE,api,diarize=diarize,duration=901)
+        with self.assertRaisesRegex(ASRResponseError,'up to 15 minutes'):self.run_request(FILE,api,{'diarize':True},diarize=True,duration=901)
         with self.assertRaisesRegex(ASRResponseError,'8 hour'):self.run_request(FILE,api,diarize=False,duration=28801)
         self.assertEqual(api.calls,[])
         result=self.run_request(FILE,api,diarize=False,duration=901)
@@ -280,7 +279,7 @@ class FileTests(Case):
 
     def test_binding(self):
         self.assertEqual(policy(FILE,{})[1:],('gemini',True))
-        self.assertEqual(policy(FILE,{'provider_options':{'gemini':{'builtin_diarization':True}}})[1:],('gemini',True))
+        self.assertEqual(policy(FILE,{'provider_options':{'gemini':{'diarizer':'builtin'}}})[1:],('gemini',True))
         for model in (LIVE,TRANSLATE):
             self.assertEqual(policy(model,{})[1:],('gemini',False))
             with self.assertRaises(ASRResponseError):policy(model,{'diarize':True})
@@ -738,7 +737,7 @@ class SecondReviewFileTests(Case):
 
 
 class DiarizationChoiceTests(Case):
-    """Speakers come from this machine unless the built-in option asks Gemini for them."""
+    """Gemini separates speakers itself up to 15 minutes; this machine does only when chosen."""
     TURNS={'turns':[{'start':0,'end':0.9,'speaker':'a'},{'start':0.9,'end':60,'speaker':'b'}],
            'overlapping_turns':[{'start':0,'end':2,'speaker':'a'},{'start':0.9,'end':60,'speaker':'b'}],
            'channels':8,'channels_used':2}
@@ -757,25 +756,25 @@ class DiarizationChoiceTests(Case):
 
     def test_missing_local_diarizer_stops_before_upload_and_names_both_ways_out(self):
         api=self.mock(Api());self.local(missing=ASRResponseError('run: scr local setup diarize'))
-        with self.assertRaisesRegex(ASRResponseError,'scr local setup diarize.*nothing was sent.*diarize to false'):
-            self.run_request(FILE,api,{'provider_options':None})
+        with self.assertRaisesRegex(ASRResponseError,'scr local setup diarize.*nothing was sent'):
+            self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}})
         self.assertEqual(api.calls,[])
 
     def test_speakers_can_be_turned_off_without_a_local_diarizer(self):
         api=self.mock(Api());run=self.local(missing=ASRResponseError('not set up'))
-        result=self.run_request(FILE,api,{'provider_options':None,'diarize':False},diarize=False,duration=3600)
+        result=self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}},'diarize':False},diarize=False,duration=3600)
         self.assertNotIn('화자',result);run.assert_not_called()
 
     def test_option_must_be_a_boolean(self):
         api=self.mock(Api())
-        with self.assertRaisesRegex(ASRResponseError,'true or false'):
-            self.run_request(FILE,api,{'provider_options':{'gemini':{'builtin_diarization':'yes'}}})
+        with self.assertRaisesRegex(ASRResponseError,'builtin or local'):
+            self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'yes'}}})
         self.assertEqual(api.calls,[])
 
     @patch.dict('src.core.speech.local.diarization.DEFAULTS',{'overlap_min_seconds':0.5})
     def test_local_speakers_and_overlaps_at_any_length(self):
         api=self.mock(Api());self.local()
-        result=self.run_request(FILE,api,{'provider_options':None},duration=3600)
+        result=self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}},duration=3600)
         self.assertEqual(str(result).replace('[겹침] ',''),'[00:00] 화자 1: 안녕하세요.\n[00:01] 화자 2: 네, 반갑습니다.')
         self.assertEqual(str(result).count('[겹침]'),1)
         self.assertEqual([(o['start'],o['end']) for o in result.speaker_context['overlaps']],[(0.9,2)])
@@ -783,32 +782,32 @@ class DiarizationChoiceTests(Case):
 
     def test_speaker_choices_never_pay_for_the_transcript_again(self):
         api=self.mock(Api());run=self.local()
-        first=self.run_request(FILE,api,{'provider_options':None})
-        plain=self.run_request(FILE,api,{'provider_options':None,'diarize':False},diarize=False)
-        other=self.run_request(FILE,api,{'provider_options':{'local':{'diarizer':'community-1'}}})
+        first=self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}})
+        plain=self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}},'diarize':False},diarize=False)
+        other=self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'},'local':{'diarizer':'community-1'}}})
         self.assertEqual(self.creates(api),1);self.assertEqual(str(first),str(other))
         self.assertNotIn('화자',plain);self.assertEqual(run.call_count,2)
 
     def test_built_in_speakers_are_a_separate_paid_result(self):
         api=self.mock(Api());self.local()
-        self.run_request(FILE,api,{'provider_options':None});self.run_request(FILE,api)
+        self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}});self.run_request(FILE,api)
         self.assertEqual(self.creates(api),2)
 
     def test_failed_local_step_keeps_the_paid_transcript(self):
         api=self.mock(Api());self.local(found=[RuntimeError('worker died'),self.TURNS])
         with self.assertRaisesRegex(ASRResponseError,'worker died.*transcript is saved'):
-            self.run_request(FILE,api,{'provider_options':None})
-        self.assertIn('화자 2',self.run_request(FILE,api,{'provider_options':None}))
+            self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}})
+        self.assertIn('화자 2',self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}}))
         self.assertEqual(self.creates(api),1)
 
     def test_all_channels_used_is_reported(self):
         api=self.mock(Api());self.local(found={**self.TURNS,'channels_used':8})
-        result=self.run_request(FILE,api,{'provider_options':None})
+        result=self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}})
         self.assertIn('speaker_limit_reached',[i['code'] for i in result.asr_issues])
 
     def test_replay_restores_local_speakers_without_the_diarizer(self):
         api=self.mock(Api());run=self.local()
-        self.run_request(FILE,api,{'provider_options':None});cache=self.leftovers('*/0.json')[0].parent
+        self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}});cache=self.leftovers('*/0.json')[0].parent
         raws=[(0,json.loads((cache/'0.json').read_text(encoding='utf-8')))]
         contract=json.loads((cache/'source.json').read_text(encoding='utf-8'))['contract']
         self.assertNotIn('local_speakers',raws[0][1])
@@ -823,6 +822,30 @@ class DiarizationChoiceTests(Case):
             raw={'steps':[],'local_speakers':{'turns':self.TURNS['turns'],'overlaps':[{'start':1,'end':2,'speakers':['a','b']}],'speaker_limit_reached':False}}
             text=str(assemble([(0,raw)],FILE,gemini.GeminiAdapter(),True,True))
         self.assertIn('chunk0/?: 둘',text);self.assertIn('[겹침]',text)
+
+    def test_default_uses_gemini_and_never_the_local_diarizer(self):
+        api=self.mock(Api());run=self.local(missing=ASRResponseError('not set up'))
+        self.assertIn('화자 2',self.run_request(FILE,api,{'provider_options':None},duration=900))
+        self.assertEqual(self.mode(api)['diarization_mode'],'speaker');run.assert_not_called()
+
+    def test_long_recording_is_transcribed_without_speakers_and_says_so(self):
+        api=self.mock(Api());run=self.local()
+        result=self.run_request(FILE,api,{'provider_options':None},duration=901)
+        self.assertNotIn('화자',result);self.assertNotIn('diarization_mode',self.mode(api));run.assert_not_called()
+        self.assertRegex(self.output.getvalue(),'NO speakers.*diarizer to local')
+        self.assertNotIn('diarization_missing',[i['code'] for i in result.asr_issues])
+
+    def test_long_recording_with_speakers_demanded_is_refused_before_upload(self):
+        api=self.mock(Api())
+        with self.assertRaisesRegex(ASRResponseError,'up to 15 minutes.*nothing was sent'):
+            self.run_request(FILE,api,{'provider_options':None,'diarize':True},diarize=True,duration=901)
+        self.assertEqual(api.calls,[])
+
+    def test_choosing_local_later_reuses_a_long_paid_transcript(self):
+        api=self.mock(Api());self.local()
+        self.run_request(FILE,api,{'provider_options':None},duration=901)
+        self.assertIn('화자 2',self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}},duration=901))
+        self.assertEqual(self.creates(api),1)
 
 
 class ReviewSettingsTests(unittest.TestCase):
@@ -877,7 +900,7 @@ class CliTests(unittest.TestCase):
         if prepare:prepare(api if on_api else live)
         self.config=config
         args=create_argument_parser().parse_args([str(audio),'--engine',model,'--no-summary','--no-translate','--no-downloads',*extra])
-        settings={'stages':{'asr':{'provider':'auto','options':{'provider_options':{'gemini':{'send_speed':20,'builtin_diarization':True}}}}}}
+        settings={'stages':{'asr':{'provider':'auto','options':{'provider_options':{'gemini':{'send_speed':20,'diarizer':'builtin'}}}}}}
         with patch.object(models,'settings',return_value=settings),patch.object(modern,'credential',return_value='fixture'),\
              patch.object(gemini,'credential',return_value='fixture'),patch.object(gemini,'POLL_SECONDS',0.01),\
              patch.object(gemini,'BASE_URL',api.url+'/v1beta'),patch.object(gemini,'UPLOAD_URL',api.url+'/upload/v1beta/files'),\

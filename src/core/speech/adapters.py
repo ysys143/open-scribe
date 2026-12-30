@@ -175,8 +175,9 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         identity={**{k:v for k,v in options.items() if k!='request_timeout_seconds'},
                   'local':adapter_for(provider).identity(model,options,enabled)}
     elif provider=='gemini':
-        from src.core.speech.gemini import cache_identity
-        identity=cache_identity(options)
+        from src.core.speech.gemini import cache_identity,speakers_for
+        enabled=speakers_for(model,options,enabled,duration)
+        identity=cache_identity(options,enabled)
     cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'})
     if provider=='soniox':
         adapter=SonioxAdapter(cache.root/'pending.json');adapter.tidy(cache.root/'0.json')
@@ -203,7 +204,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         if provider in ('soniox','gemini'):adapter.finish()
     if provider=='gemini' and enabled:
         from src.core.speech import gemini
-        if not gemini.builtin_diarization(options):
+        if gemini.local_diarization(options):
             raw={**raw,'local_speakers':gemini.add_local_speakers(source,options,cache.root/gemini.LOCAL_SPEAKERS,refresh)}
     result=assemble([(0,raw)],model,adapter,timestamps,enabled)
     if provider=='gemini':
