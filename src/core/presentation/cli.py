@@ -508,7 +508,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                             if args.engine.startswith('local/'):
                                 from src.core.speech.local.adapter import warning_text
                                 for issue in asr_issues:
-                                    if issue['code'] in ('language_mixed','language_uncertain','untimed_text'):
+                                    if issue['code'] in ('language_mixed','language_uncertain','untimed_text','unaligned_segment','untranscribed_segment'):
                                         print('[WARN] '+warning_text(args.engine,issue))
                     elif existing_job['status']=='partial':
                         raise ASRResponseError('Partial transcript metadata changed; review it before retrying')

@@ -47,15 +47,28 @@ if request['language']:
     chosen, language, warning = [request['language']] * len(pieces), request['language'], None
 else:
     chosen, language, warning = _pure().pick_languages([(seconds, *detect(piece)) for _, seconds, piece in pieces])
-texts, words = [], []
-for (start, _, piece), spoken in zip(pieces, chosen):
-    result = mlx_whisper.transcribe(piece, path_or_hf_repo=model, language=spoken, word_timestamps=True,
-                                    condition_on_previous_text=False, verbose=None)
+texts, words, failed, broke = [], [], [], None
+for (start, seconds, piece), spoken in zip(pieces, chosen):
+    try:
+        result = mlx_whisper.transcribe(piece, path_or_hf_repo=model, language=spoken, word_timestamps=True,
+                                        condition_on_previous_text=False, verbose=None)
+    except Exception as error:
+        # One piece must not lose the others: leave a marked gap over exactly its time.
+        print(f'transcription failed for the piece at {start:.1f}s: {type(error).__name__}: {error}', flush=True)
+        broke = error
+        gap = ' [전사 실패 구간: 확인 필요]'
+        texts.append(gap)
+        words.append({'word': gap, 'start': start, 'end': start + seconds})
+        failed.append({'start': start, 'end': start + seconds, 'kind': 'not_transcribed'})
+        continue
     if not result['text'].strip():
         continue
     texts.append(result['text'])
     words += [{'word': word['word'], 'start': start + float(word['start']), 'end': start + float(word['end'])}
               for segment in result['segments'] for word in segment.get('words', [])]
+# Every piece failing is not a bad piece: the engine does not work.
+if failed and len(failed) == len(texts):
+    raise broke
 with open(request['output'], 'w', encoding='utf-8') as stream:
-    json.dump({'text': ''.join(texts), 'words': words, 'language': language, 'language_warning': warning,
+    json.dump({'text': ''.join(texts), 'words': words, 'language': language, 'language_warning': warning, 'failed_segments': failed,
                'seconds': time.monotonic() - started}, stream, ensure_ascii=False)

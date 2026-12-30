@@ -8,7 +8,21 @@ from src.core.speech.local.engines import ENGINES, check_language
 from src.core.speech.local.merge import spaced_words
 
 
+SEGMENT_CODES = {'unaligned': 'unaligned_segment', 'not_transcribed': 'untranscribed_segment'}
+
+
+def _clock(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    return f'{minutes:02d}:{seconds:02d}'
+
+
 def warning_text(model, issue):
+    if issue['code'] in SEGMENT_CODES.values():
+        where = f'{_clock(issue["start"])}-{_clock(issue["end"])}'
+        if issue['code'] == 'untranscribed_segment':
+            return f'{where} could not be transcribed; the gap is marked in the transcript.'
+        return (f'{where}: word times could not be made. The text is kept there without them and may be wrong '
+                '(a repetition or invented words); check it against the audio.')
     if issue['code'] == 'untimed_text':
         return (f'{issue["pieces"]} pieces of the transcript had no word time; they take the time and speaker of the '
                 'word before them.')
@@ -67,11 +81,19 @@ class LocalAdapter(SpeechAdapter):
             doubts.append({'code': 'language_mixed' if doubt == 'mixed' else 'language_uncertain'})
         if untimed:
             doubts.append({'code': 'untimed_text', 'pieces': untimed})
+        failed = data.get('failed_segments') or []
+        doubts += [{'code': SEGMENT_CODES[segment['kind']], 'start': segment['start'], 'end': segment['end']}
+                   for segment in failed]
         result = {'text': text, 'words': words, 'verbatim_spacing': True,
                   'language': data.get('language') or language, 'speaker_turns': [], 'warnings': doubts}
         if diarize and words:
             print(f'[{model}] separating speakers', flush=True)
             found = diarization.add_speakers(path, words, options, refresh=self.refresh)
+            # A block of text covering a whole segment has no single speaker.
+            blocks = {(segment['start'], segment['end']) for segment in failed}
+            for unit in found['words']:
+                if (unit['start'], unit['end']) in blocks:
+                    unit['speaker_id'] = '?'
             result.update(words=found['words'], speaker_turns=found['speaker_turns'], overlaps=found['overlaps'])
             if found['speaker_limit_reached']:
                 result['speaker_limit_reached'] = True
