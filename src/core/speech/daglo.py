@@ -1,7 +1,7 @@
 """Daglo asynchronous file transcription: upload, poll by rid, fetch words with times and speakers.
 
 Request and response shapes: developers.daglo.ai/guide/STT-Async.html and its API reference.
-The service has no delete endpoint and documents no retention period, so a user is told before the first upload.
+The service has no delete endpoint and documents no retention period, so a user is told before every upload.
 """
 import json
 from pathlib import Path
@@ -31,8 +31,7 @@ LANGUAGES={'ko':'ko-KR','en':'en-US','ja':'ja-JP','zh':'cmn-Hans-CN','de':'de-DE
            'it':'it-IT','nl':'nl-NL','sv':'sv-SE','hi':'hi-IN','ru':'ru-RU','vi':'vi-VN','th':'th-TH',
            'id':'id-ID','fa':'fa-IR','cs':'cs-CZ'}
 FAILED=('input_error','transcript_error','file_error')
-NOTICE=('[INFO] What you upload to Daglo cannot be deleted: its API has no delete request, and how long the '
-        'recording and the transcript are kept is not documented.')
+NOTICE='[INFO] Daglo: this upload cannot be deleted, and how long it is kept is not documented.'
 MAY_BE_BILLED='It may have been billed; --discard-pending sends the recording again'
 
 
@@ -190,14 +189,6 @@ class DagloAdapter(SpeechAdapter):
         """Call only after the transcript is stored locally."""
         self._forget()
 
-    def _notice(self):
-        """Once per transcript folder, before the first upload."""
-        told=self.state.parent.parent/'daglo-notice-shown' if self.state else None
-        if told and told.exists():return
-        print(NOTICE,flush=True)
-        if told:
-            told.parent.mkdir(parents=True,exist_ok=True);told.touch()
-
     def _submit(self,client,path,language):
         config={'language':language}
         if self.builtin:config['speakerDiarization']={'enable':True}
@@ -209,7 +200,7 @@ class DagloAdapter(SpeechAdapter):
                 path=converted
             size=path.stat().st_size
             if size>MAX_BYTES:raise ASRResponseError('Input exceeds the Daglo 2 GB limit; not split, nothing was sent')
-            self._notice()
+            print(NOTICE,flush=True)
             # Written before the request: a run stopped from here on must not send it again on its own.
             self._remember({'uploading':True})
             for attempt in range(len(READ_BACKOFF)+1):

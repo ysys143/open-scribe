@@ -174,12 +174,17 @@ class RequestTests(Case):
         self.fails('No ASR text')
         self.assertEqual(len(self.api.uploads),1)
 
-    def test_the_notice_comes_before_the_first_upload_only(self):
+    def test_every_upload_is_preceded_by_the_one_line_notice_and_nothing_else_is(self):
+        def notices():return [line for line in self.output.getvalue().splitlines() if 'cannot be deleted' in line]
+        self.api.answers['upload']=[400]
+        self.fails('HTTP 400')
+        self.assertEqual(len(notices()),1)
         self.run_request()
-        said_first=self.output.getvalue()
-        self.assertLess(said_first.index('cannot be deleted'),said_first.index('Upload 0%') if 'Upload 0%' in said_first else said_first.index('Upload '))
-        self.run_request({'language':'en'})
-        self.assertEqual(self.output.getvalue().count('cannot be deleted'),1)
+        self.assertEqual(len(notices()),2)
+        self.assertLess(self.output.getvalue().rindex('cannot be deleted'),self.output.getvalue().rindex('Upload 100%'))
+        self.run_request();self.run_request(diarize=False)
+        self.assertEqual(len(notices()),2)
+        self.assertEqual(list((self.folder/'out').rglob('daglo-notice*')),[])
 
 
 class RecoveryTests(Case):
