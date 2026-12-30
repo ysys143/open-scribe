@@ -578,7 +578,14 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                     )
             except gemini.NeedsPayment as error:
                 print(f'[INFO] {error}')
-                return existing_job['status'] == 'completed'
+                # The run stops here, so say what else was asked for and is still missing.
+                undone=[name for name,wanted in (
+                    ('요약',args.summary and not existing_job.get('summary_completed')),
+                    ('SRT',args.srt and not existing_job.get('srt_completed')),
+                    ('번역',args.translate and not existing_job.get('translation_path'))) if wanted]
+                if undone:print(f'[WARN] 함께 요청한 작업({", ".join(undone)})은 실행하지 않았습니다. '
+                                '저장한 화자 설정으로 되돌리고 다시 실행하거나 --force를 쓰세요.')
+                return existing_job['status'] == 'completed' and not undone
             except Exception:
                 db.update_job_status(job_id,'failed')
                 raise
@@ -596,7 +603,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             # Save transcription
             transcript_path = config.TRANSCRIPT_PATH / f"{safe_title}.txt"
             if respeaker:
-                names=[safe_title+ending for ending in ('.txt','_diarization.json','_asr_status.json','_summary.txt',
+                names=[safe_title+ending for ending in ('.txt','_diarization.json','_summary.txt',
                                                         '_speaker_names.json','.srt','.ko.txt','.ko.srt')]
                 folders=[config.TRANSCRIPT_PATH]+([config.DOWNLOADS_PATH] if args.downloads else [])
                 copies=back_up([folder/name for folder in folders for name in names])

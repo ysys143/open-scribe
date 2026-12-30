@@ -19,7 +19,8 @@ def _clock(seconds):
 def warning_text(model, issue):
     if issue['code'] == 'untranscribed_segment':
         where = f'{_clock(issue["start"])}-{_clock(issue["end"])}'
-        return f'{where} could not be transcribed; the gap is marked in the transcript.'
+        return (f'{where} could not be transcribed; the gap is marked in the transcript. '
+                '--force transcribes the recording again.')
     if issue['code'] == 'untimed_text':
         return (f'{issue["pieces"]} pieces of the transcript had no word time; they take the time and speaker of the '
                 'word before them.')
