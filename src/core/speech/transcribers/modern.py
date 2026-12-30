@@ -44,13 +44,9 @@ class ModernTranscriber(BaseTranscriber):
         if kwargs.get('language'):opts['language']=kwargs['language']
         spec,chosen,enabled=policy(self.selected,opts,self._preferred())
         if spec.diarization=='supported' or chosen=='gemini':
-            result=single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
+            return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
                                   discard_pending=kwargs.get('discard_pending',False),
                                   cached_only=kwargs.get('cached_only',False),on_response=kwargs.get('on_response'))
-            if chosen=='daglo':
-                from src.core.speech.daglo import report_missing_words
-                report_missing_words(result)
-            return result
         provider,selected=route(self.selected)
         if chosen!='auto':
             provider=chosen

@@ -261,7 +261,10 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
             raw={**raw,'local_speakers':gemini.add_local_speakers(source,options,cache.root/gemini.LOCAL_SPEAKERS,refresh,
                                                                   'Daglo transcript')}
     result=assemble([(0,raw)],model,adapter,timestamps,enabled)
-    if provider=='gemini':result.asr_issues+=adapter.issues(raw)
+    if provider in ('gemini','daglo'):result.asr_issues+=adapter.issues(raw)
+    if provider=='daglo' and any(issue['code']=='word_annotations_mismatch' for issue in result.asr_issues):
+        print('[WARN] daglo: some text came without word times or speakers; the transcript keeps it, '
+              'check it against the recording',flush=True)
     if provider in ('gemini','daglo'):
         for issue in result.asr_issues:
             if issue['code']=='diarization_missing':print('[warn] no speaker labels came back; the transcript is marked partial',flush=True)

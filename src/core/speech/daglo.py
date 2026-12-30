@@ -129,15 +129,6 @@ def _rejected(status,rid):
                             'same one again')
 
 
-def report_missing_words(result):
-    """Add to a finished transcript what is wrong with the saved response it was made from."""
-    raw=json.loads((Path(result.asr_cache)/'0.json').read_text(encoding='utf-8'))
-    found=DagloAdapter().issues(raw)
-    if found:print('[WARN] daglo: some text came without word times or speakers; the transcript keeps it, '
-                   'check it against the recording',flush=True)
-    result.asr_issues+=found
-
-
 class DagloAdapter(SpeechAdapter):
     """`state` keeps the rid so an interrupted run resumes instead of paying twice."""
     def __init__(self,state=None,builtin=False):
