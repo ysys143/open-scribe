@@ -268,7 +268,7 @@ class OverwriteTests(Cli):
         self.assertEqual(sorted(out.glob('*_before_*')),before)
 
 
-class NotionTests(Cli):
+class NotionCli(Cli):
     """The page made before the speakers changed is left alone, without paying for keywords again and again."""
     def setUp(self):
         super().setUp()
@@ -293,6 +293,8 @@ class NotionTests(Cli):
         self.options={'provider_options':LOCAL,'diarize':False}
         return self.run_cli(*extra)
 
+
+class NotionTests(NotionCli):
     def test_a_speaker_change_leaves_the_page_and_ends_completed(self):
         said=self.change_speakers('--summary')
         self.assertIn('Notion',said);self.assertIn('이전 화자',said)
