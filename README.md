@@ -49,6 +49,8 @@ bash scripts/install.sh --venv /path/to/venv
 ```
 
 설치기는 설정·키·DB를 수정하지 않습니다. 기존 대상 교체에는 `--upgrade`가 필요합니다.
+
+저장소에서 테스트할 때는 `make test`를 씁니다. `.venv`가 없으면 만들고 `requirements.txt`를 설치한 뒤 실행합니다.
 기본 설치 대상은 `~/.local/lib/open-scribe`, 명령은 `~/.local/bin/scribe`, `scr`, `openscribe`입니다.
 `OPEN_SCRIBE_HOME`, `OPEN_SCRIBE_BIN_DIR`로 다른 경로를 선택할 수 있습니다.
 
