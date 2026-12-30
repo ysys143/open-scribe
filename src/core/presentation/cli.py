@@ -616,7 +616,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             if (refresh_kwargs and (local_engine or args.engine.startswith('daglo/') or args.engine==gemini.FILE_MODEL)
                     and existing_job and existing_job.get('transcription_completed') and existing_job.get('transcript_path')):
                 refresh_kwargs['on_response']=lambda response,data:note_new_response(
-                    existing_job,response,data,language if local_engine else None)
+                    existing_job,response,data,language)
             if respeaker:
                 refresh_kwargs['cached_only']=True
                 # The saved result is found under the language it was made with, also one given only on the command line.
