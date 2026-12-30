@@ -129,7 +129,9 @@ def ami(work):
                     stream.write(block)
         target.with_suffix('.part').replace(target)
 
-    for split, meetings in MEETINGS.items():
+    # Only the AMI sets have published references; the others are written by `mix`.
+    for split in SHARD:
+        meetings = MEETINGS[split]
         for meeting in meetings:
             download(f'{AMI_SETUP}/rttms/{split}/{meeting}.rttm', folder / (meeting + '.rttm'))
             download(f'{AMI_SETUP.rsplit("/", 1)[0]}/uems/{split}/{meeting}.uem', folder / (meeting + '.uem'))
