@@ -9,6 +9,8 @@ from src.core.speech.local.merge import spaced_words
 
 
 class LocalAdapter(SpeechAdapter):
+    refresh = False  # --force: separate speakers again, too
+
     def preflight(self, model, options, diarize):
         """Fail before any work: unsupported language, unknown setting, missing runtime."""
         engine = ENGINES[model]
@@ -26,7 +28,7 @@ class LocalAdapter(SpeechAdapter):
         """What, besides the audio, decides a result; part of the cache key."""
         engine = ENGINES[model]
         value = {'checkpoint': engine.checkpoint, 'revision': engine.revision,
-                 'runtime': runtime.fingerprint(engine.name)}
+                 'runtime': runtime.result_fingerprint(engine.name)}
         if engine.runtime == 'whisper':
             value['chunk_seconds'] = [chunks.MIN_SECONDS, chunks.MAX_SECONDS]
         if diarize:
@@ -40,16 +42,27 @@ class LocalAdapter(SpeechAdapter):
             diarization.decode_audio(Path(path), audio)
             print(f'[{model}] transcribing on this machine', flush=True)
             data = runtime.run_worker(engine.name, self.worker_command(engine, record),
-                                      self.worker_request(engine, record, audio, language))
+                                      self.worker_request(engine, record, audio, language),
+                                      timeout=runtime.worker_limit(options, audio))
         words = data.get('words') or []
         if data.get('text', '').strip() and not words:
             raise runtime.LocalRuntimeError(f'{model} returned text without word times')
         text, words = spaced_words(data.get('text', ''), words)
+        untimed = sum(1 for unit in words if unit.pop('untimed', False))
+        if untimed:
+            print(f'[WARN] {untimed} pieces of the transcript had no word time; they take the time and speaker of the '
+                  'word before them.', flush=True)
+        doubt = data.get('language_warning')
+        if doubt:
+            reason = ('more than one language was heard' if doubt == 'mixed'
+                      else 'the language could not be told with confidence')
+            print(f'[WARN] {model}: {reason}; check the transcript, or pass --language to fix one language.',
+                  flush=True)
         result = {'text': text, 'words': words, 'verbatim_spacing': True,
                   'language': data.get('language') or language, 'speaker_turns': []}
         if diarize and words:
             print(f'[{model}] separating speakers', flush=True)
-            found = diarization.add_speakers(path, words, options)
+            found = diarization.add_speakers(path, words, options, refresh=self.refresh)
             result.update(words=found['words'], speaker_turns=found['speaker_turns'], overlaps=found['overlaps'])
             if found['speaker_limit_reached']:
                 result['speaker_limit_reached'] = True

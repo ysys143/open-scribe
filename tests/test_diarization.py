@@ -21,7 +21,7 @@ class DiarizationOnlyTests(unittest.TestCase):
         self.broken = False
         self.words = [{'text': 'hello', 'start': 0.0, 'end': 1.0}, {'text': ' there', 'start': 2.0, 'end': 3.0}]
 
-    def worker(self, name, argv, request):
+    def worker(self, name, argv, request, timeout=None):
         self.runs += 1
         if self.broken:
             raise runtime.LocalRuntimeError('diarizer crashed')

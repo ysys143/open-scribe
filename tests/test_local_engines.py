@@ -42,10 +42,10 @@ class MergeTests(unittest.TestCase):
         self.assertEqual([w['text'] for w in words], ['今日', 'は', ' 晴れ。'])
         self.assertEqual(text, '今日は 晴れ。')
 
-    def test_words_are_the_record_when_they_do_not_spell_the_text(self):
+    def test_the_text_is_the_record_when_the_words_do_not_spell_it(self):
         text, words = spaced_words('entirely different', [word(' hello', 0, 1), word('there', 1, 2)])
-        self.assertEqual(text, 'hello there')
-        self.assertEqual([w['text'] for w in words], ['hello', ' there'])
+        self.assertEqual(text, 'entirely different')
+        self.assertEqual([w['text'] for w in words], ['entirely', ' different'])
 
 
 class ChunkTests(unittest.TestCase):
@@ -111,7 +111,7 @@ class RequestTests(unittest.TestCase):
         self.config = type('Config', (), {'TRANSCRIPT_PATH': self.root / 'out'})
         self.calls = []
 
-    def worker(self, name, argv, request):
+    def worker(self, name, argv, request, timeout=None):
         self.calls.append((name, request))
         if name in (runtime.DIARIZE, runtime.PYANNOTE):
             return {'turns': [turn('SPEAKER_00', 0.0, 1.0), turn('SPEAKER_01', 1.0, 2.0)]}
@@ -161,7 +161,7 @@ class RequestTests(unittest.TestCase):
     def test_a_full_set_of_speaker_channels_is_reported(self):
         original = self.worker
 
-        def full(name, argv, request):
+        def full(name, argv, request, timeout=None):
             result = original(name, argv, request)
             return {**result, 'channels': 8, 'channels_used': 8} if name == runtime.DIARIZE else result
         self.worker = full

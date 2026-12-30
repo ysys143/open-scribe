@@ -29,6 +29,20 @@ def language_code(value):
     return value.lower()
 
 
+def spoken_language(value):
+    """--language: a two-letter code, or yue."""
+    return value.lower() if value.lower()=='yue' else language_code(value)
+
+
+def saved_status(job,name):
+    """A field of the status record next to a job's saved transcript."""
+    path=(job or {}).get('transcript_path')
+    if not path:return None
+    status=Path(path).with_name(Path(path).stem+'_asr_status.json')
+    try:return json.loads(status.read_text(encoding='utf-8')).get(name)
+    except (OSError,ValueError):return None
+
+
 def saved_translation_target(job):
     """Target language of the Soniox translation inside a job's saved transcript."""
     path=(job or {}).get('transcript_path')
@@ -38,9 +52,10 @@ def saved_translation_target(job):
     except (OSError,ValueError):return None
 
 
-def asr_status_record(text_sha256,issues,cache_path,translation_target):
+def asr_status_record(text_sha256,issues,cache_path,translation_target,language=None):
     record={'text_sha256':text_sha256,'issues':issues,'cache_path':cache_path}
     if translation_target:record['translation_target']=translation_target
+    if language:record['language']=language
     return record
 
 
@@ -134,7 +149,7 @@ Settings:
         help='Disable translation'
     )
 
-    parser.add_argument('--language',metavar='LANG',type=language_code,
+    parser.add_argument('--language',metavar='LANG',type=spoken_language,
                         help='로컬 엔진(local/*) 전용: 음성 언어, 예: ko. stages.asr.options.language보다 우선')
 
     parser.add_argument(
@@ -335,6 +350,16 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     if retranslate:
         print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 전사를 다시 실행합니다")
 
+    # Nor can one heard in another language (local engines).
+    language = None
+    if args.engine.startswith('local/'):
+        language = getattr(args,'language',None) or (config.DATA['stages']['asr']['options']['language'] or '').lower() or None
+    relanguage = bool(language and existing_job and existing_job.get('transcription_completed')
+                      and saved_status(existing_job,'language') != language)
+    if relanguage:
+        print(f"\n[INFO] 저장된 전사의 언어가 {language}가 아니어서 다시 전사합니다")
+        retranslate = True
+
     if existing_job:
         job_id = existing_job['id']
         if not args.force:
@@ -404,7 +429,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         asr_status_path=config.TRANSCRIPT_PATH/f'{safe_title}_asr_status.json'
         from src.core.speech.labels import save_context,restore_context,replace_names,digest
 
-        translation_target=None
+        translation_target=None;recorded_language=None  # the language the saved transcript was heard in
         if existing_job and existing_job.get('transcription_completed') and not args.force and not retranslate:
             if existing_job.get('transcript_path') and Path(existing_job['transcript_path']).exists():
                 print("\n[CACHE] 저장된 전사 결과 사용")
@@ -418,6 +443,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                     status_record=json.loads(asr_status_path.read_text())
                     if status_record.get('text_sha256')==digest(transcription):
                         translation_target=status_record.get('translation_target')
+                        recorded_language=status_record.get('language')
                         asr_issues=status_record.get('issues',[]);asr_cache=status_record.get('cache_path')
                         if asr_issues:
                             from src.core.speech.checkpoint import ASRResult
@@ -481,7 +507,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             save_context(speaker_path,transcription)
             print(f"\nTranscript saved: {transcript_path}")
 
-            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
+            recorded_language=language
+            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language))
             # Update transcription status
             db.update_transcription_status(job_id, True, str(transcript_path))
 
@@ -512,7 +539,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                         if not raw_path.exists():save_text_file(transcription,raw_path)
                         save_text_file(named,transcript_path)
                         transcription=named
-                        write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
+                        write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language))
                         print(f'Speaker labels updated: {transcript_path} (inferred; original: {raw_path})')
                     if asr_issues:
                         summary_text=f'[확인 필요 전사 기반 요약: ASR 확인 필요 항목 {len(asr_issues)}개가 있습니다.]\n\n'+str(summary_text)
@@ -630,7 +657,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
         # Update overall job status
         if transcription and transcription.strip():  # Check for non-empty transcription
-            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
+            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language))
             db.update_job_status(job_id, 'partial' if asr_issues or failed_stages else 'completed', str(transcript_path), summary_text)
 
         # Clean up temp audio if not keeping

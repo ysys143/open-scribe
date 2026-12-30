@@ -64,13 +64,18 @@ def validate(data,path):
         check(isinstance(value['model'],str) and bool(value['model'].strip()),'stages.'+name+'.model')
         if name!='asr':check(value['options']['effort'] in ('low','medium','high','xhigh','max'),'stages.'+name+'.options.effort')
     for name in ('summary','translate'):check(isinstance(result['stages'][name]['options']['language'],str) and bool(result['stages'][name]['options']['language']),'stages.'+name+'.options.language')
-    check(result['stages']['asr']['options']['language'] is None or isinstance(result['stages']['asr']['options']['language'],str) and re.fullmatch('[A-Za-z]{2}',result['stages']['asr']['options']['language']),'stages.asr.options.language')
+    # Cantonese has no two-letter code; only the local engines take 'yue'.
+    spoken='[A-Za-z]{2}|[Yy][Uu][Ee]' if str(result['stages']['asr']['model']).startswith('local/') else '[A-Za-z]{2}'
+    check(result['stages']['asr']['options']['language'] is None or isinstance(result['stages']['asr']['options']['language'],str) and re.fullmatch(spoken,result['stages']['asr']['options']['language']),'stages.asr.options.language')
     target=result['stages']['asr']['options']['translation_target']
     # Only the Gemini translator takes codes such as zh-Hans.
     code='[A-Za-z]{2,3}(-[A-Za-z]{2,4})?' if result['stages']['asr']['model']=='google/gemini-4-live-translate' else '[A-Za-z]{2}'
     check(target is None or isinstance(target,str) and re.fullmatch(code,target),'stages.asr.options.translation_target')
     options=result['stages']['asr']['options']['provider_options']
     check(options is None or isinstance(options,dict) and all(isinstance(v,dict) for v in options.values()),'stages.asr.options.provider_options')
+    if options and 'local' in options:
+        from src.core.speech.local.engines import check_local_settings
+        check_local_settings(options['local'])
     check(result['stages']['asr']['provider'] in ('auto','openrouter','openai','elevenlabs','soniox','gemini','local'),'stages.asr.provider')
     check(result['stages']['asr']['options']['diarize'] is None or type(result['stages']['asr']['options']['diarize']) is bool,'stages.asr.options.diarize')
     check(type(result['stages']['asr']['options']['request_timeout_seconds']) is int and result['stages']['asr']['options']['request_timeout_seconds']>0,'stages.asr.options.request_timeout_seconds')

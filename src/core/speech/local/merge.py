@@ -1,29 +1,45 @@
 """Words from a recogniser and turns from a diarizer, merged into the units the shared layout reads."""
+import re
 
 
 def spaced_words(text, words):
-    """(text, words) where every word carries the spacing that precedes it in text.
+    """(text, units) where every unit carries the spacing that precedes it in text.
 
-    The layout joins word texts as they are, so languages written without spaces stay unspaced.
+    The layout joins unit texts as they are, so languages written without spaces stay unspaced. The text is the
+    record: whatever no word accounts for becomes units of its own, marked 'untimed', at the time of the word
+    before it.
     """
-    result = []
+    if not text.strip():
+        units = [{'text': (' ' if index else '') + word['word'].strip(), 'start': word['start'], 'end': word['end']}
+                 for index, word in enumerate(w for w in words if w['word'].strip())]
+        return ''.join(unit['text'] for unit in units), units
+    units = []
     cursor = 0
+
+    def loose(gap, time):
+        """Add the pieces of gap as untimed units; return the trailing space."""
+        pieces = re.findall(r'\s*\S+', gap)
+        units.extend({'text': piece, 'start': time, 'end': time, 'untimed': True} for piece in pieces)
+        return gap[len(''.join(pieces)):]
+
     for word in words:
         core = word['word'].strip()
-        if not core:
+        found = text.find(core, cursor) if core else -1
+        if found < 0:
             continue
-        found = text.find(core, cursor)
-        if found < 0 or text[cursor:found].strip():
-            break
-        result.append({'text': text[cursor:found + len(core)], 'start': word['start'], 'end': word['end']})
+        gap = text[cursor:found]
+        if any(character.isalnum() for character in gap):
+            gap = loose(gap, units[-1]['end'] if units else word['start'])
+        units.append({'text': gap + text[found:found + len(core)], 'start': word['start'], 'end': word['end']})
         cursor = found + len(core)
-    else:
-        if not text[cursor:].strip():
-            return text.strip(), result
-    # The words do not spell the text out, so the words are the record.
-    result = [{'text': (' ' if index else '') + word['word'].strip(), 'start': word['start'], 'end': word['end']}
-              for index, word in enumerate(w for w in words if w['word'].strip())]
-    return ''.join(unit['text'] for unit in result), result
+    tail = text[cursor:].rstrip()
+    if any(character.isalnum() for character in tail) or not units:
+        loose(tail, units[-1]['end'] if units else (words[0]['start'] if words else 0))
+    elif tail:
+        units[-1]['text'] += tail
+    if units:
+        units[0]['text'] = units[0]['text'].lstrip()
+    return text.strip(), units
 
 
 def assign_speakers(words, turns):

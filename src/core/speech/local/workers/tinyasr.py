@@ -19,9 +19,17 @@ for path in sorted(models.glob('*.tzf')):
         if code not in installed or (code in ('ru', 'uk') and path.stem == 'en-ru-uk'):
             installed[code] = path
 
-with wave.open(request['audio'], 'rb') as audio:
-    pcm = array.array('h', audio.readframes(audio.getnframes()))
-samples = (ctypes.c_float * len(pcm))(*(value / 32768 for value in pcm))
+audio = wave.open(request['audio'], 'rb')
+total = audio.getnframes()
+
+
+def block(offset, count):
+    """count samples from offset as C floats; only this much of the recording is held."""
+    audio.setpos(offset)
+    pcm = array.array('h', audio.readframes(count))
+    values = array.array('f', (value / 32768 for value in pcm))
+    return (ctypes.c_float * len(values)).from_buffer(values)
+
 
 library = ctypes.CDLL(setup['library'])
 
@@ -38,18 +46,27 @@ floats = ctypes.POINTER(ctypes.c_float)
 started = time.monotonic()
 vad = (models / 'silero_vad.onnx').read_bytes()
 language = request['language']
+warning = None
 if language is None:
     lid_bytes = (models / 'tinylid.bin').read_bytes()
     lid = declare('tinylid_load', P, S, Z)(lid_bytes, len(lid_bytes))
     declare('tinylid_set_vad', ctypes.c_int, P, S, Z)(lid, vad, len(vad))
-    found = ctypes.create_string_buffer(32)
-    probability = ctypes.c_float()
-    status = declare('tinylid_detect', ctypes.c_int32, P, floats, Z, S, S, Z, floats)(
-        lid, samples, len(pcm), None, found, len(found), ctypes.byref(probability))
-    if status != 1:
+    detect = declare('tinylid_detect', ctypes.c_int32, P, floats, Z, S, S, Z, floats)
+    # One minute at the start, the middle and the end: the recogniser takes one language for the whole recording.
+    window = min(total, 16000 * 60)
+    scores = {}
+    for offset in sorted({0, (total - window) // 2, total - window}):
+        samples = block(offset, window)
+        found = ctypes.create_string_buffer(32)
+        probability = ctypes.c_float()
+        if detect(lid, samples, len(samples), None, found, len(found), ctypes.byref(probability)) == 1:
+            code = found.value.decode().split('-')[0]
+            scores[code] = scores.get(code, 0) + probability.value
+    if not scores:
         sys.exit('could not detect the language; pass --language')
-    language = found.value.decode().split('-')[0]
-    print(f'detected language: {language} (p={probability.value:.2f})')
+    language = max(scores, key=scores.get)
+    warning = 'mixed' if len(scores) > 1 else None
+    print(f'detected language: {language}')
 if language not in installed:
     sys.exit(f'TinyASR model for {language} is not installed. '
              f'Run: scr local setup tinyasr --language {language}')
@@ -83,9 +100,9 @@ def drain():
 
 
 CHUNK = 16000 * 10
-for offset in range(0, len(pcm), CHUNK):
-    count = min(CHUNK, len(pcm) - offset)
-    push(handle, ctypes.cast(ctypes.byref(samples, offset * 4), floats), count)
+for offset in range(0, total, CHUNK):
+    samples = block(offset, min(CHUNK, total - offset))
+    push(handle, samples, len(samples))
     drain()
 finish(handle)
 drain()
@@ -98,5 +115,5 @@ for piece in pieces:
     text += ('' if not text or piece.get('join') else ' ') + piece['text'].strip()
     words.append({'word': piece['text'], 'start': piece['start'], 'end': piece['end']})
 with open(request['output'], 'w', encoding='utf-8') as stream:
-    json.dump({'text': text, 'words': words, 'language': language, 'seconds': time.monotonic() - started},
+    json.dump({'text': text, 'words': words, 'language': language, 'language_warning': warning, 'seconds': time.monotonic() - started},
               stream, ensure_ascii=False)

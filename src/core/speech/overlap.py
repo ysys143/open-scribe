@@ -85,6 +85,9 @@ def mark(text, spans, words, overlaps, stamp=None):
             inserts.setdefault(before[-1][1], ' ' + MARK)
         elif after and after[2]['start'] - end <= NEAR_SECONDS:
             inserts.setdefault(after[0], MARK + ' ')
+        elif before and after and '\n' not in text[before[-1][1]:after[0]]:
+            # Within one line, a line of its own would put the later time above the earlier words.
+            inserts.setdefault(before[-1][1], ' ' + MARK)
         else:
             line = (f'[{stamp(start)}] ' if stamp else '') + MARK
             if after:

@@ -148,12 +148,21 @@ def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
     return result
 
 
+def hosted_options(options):
+    """Without provider_options.local, which hosted services must neither receive nor be billed again for."""
+    providers=options.get('provider_options')
+    if not providers or 'local' not in providers:return options
+    return {**options,'provider_options':{k:v for k,v in providers.items() if k!='local'} or None}
+
+
 def single_request(config,source,model,options,provider,enabled,timestamps,refresh=False,discard_pending=False):
     from src.core.speech.audio import get_audio_duration
     from src.core.speech.checkpoint import Checkpoint
     import time,threading
     duration=get_audio_duration(str(source))
     if duration>36000:raise ASRResponseError('Input exceeds 10 hour limit; not split')
+    # Gemini takes its speakers from the local diarizer and leaves these out of its identity itself.
+    if provider not in ('local','gemini'):options=hosted_options(options)
     identity=options
     if provider=='soniox':
         from src.core.speech.soniox import SonioxAdapter,MAX_SECONDS
@@ -177,6 +186,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         adapter=prepare(model,options,enabled,duration,cache.root);adapter.tidy(cache.root/'0.json')
         if discard_pending:adapter.abandon()
     else:adapter=adapter_for(provider)
+    if provider=='local':adapter.refresh=refresh
     print('Single request; transcript streaming disabled. ASR progress: '+str(cache.root),flush=True)
     if cache.has(0) and not refresh:raw=cache.read(0)
     else:

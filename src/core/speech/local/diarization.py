@@ -5,7 +5,8 @@ A hosted engine uses it like this:
     check_diarization(options)                  # before anything is uploaded; raises with the setup command
     ... transcribe, and save the paid response ...
     found = add_speakers(audio, words, options)  # words: [{'text', 'start', 'end'}], seconds
-    data = {'text': text, 'words': found['words'], 'overlaps': found['overlaps'], ...}
+    data = {'text': text, 'words': found['words'], 'overlaps': found['overlaps'],
+            'speaker_limit_reached': found['speaker_limit_reached'], ...}
 
 and passes `data` to adapters.assemble, which writes the speakers and the [겹침] markers.
 Call it once on the whole recording: speaker ids are only stable within one call.
@@ -23,7 +24,8 @@ import tempfile
 from src.core.config.document import load_settings
 from src.core.speech.checkpoint import file_sha, write_json
 from src.core.speech.local import runtime
-from src.core.speech.local.engines import (DIARIZATION_REVISION, NEMOTRON_CHECKPOINT, NEMOTRON_REVISION)
+from src.core.speech.local.engines import (DIARIZATION_REVISION, NEMOTRON_CHECKPOINT, NEMOTRON_REVISION,
+                                           check_local_settings)
 from src.core.speech.local.merge import assign_speakers
 from src.core.speech.overlap import overlap_intervals
 
@@ -43,12 +45,8 @@ DIARIZERS = {
 
 def diarization_options(options):
     chosen = dict(((options or {}).get('provider_options') or {}).get('local') or {})
-    unknown = set(chosen) - set(DEFAULTS) - set(SPEAKER_HINTS)
-    if unknown:
-        raise ValueError('unknown provider_options.local setting: ' + ', '.join(sorted(unknown)))
+    check_local_settings(chosen)
     result = {**DEFAULTS, **chosen}
-    if result['diarizer'] not in DIARIZERS:
-        raise ValueError('unknown diarizer: ' + str(result['diarizer']) + '; choose ' + ' or '.join(DIARIZERS))
     if result['diarizer'] == 'nemotron-3' and any(chosen.get(hint) for hint in SPEAKER_HINTS):
         raise ValueError('nemotron-3 takes no speaker-count hint; use the community-1 diarizer for that')
     return result
@@ -70,10 +68,11 @@ def decode_audio(source, target):
 
 def result_identity(chosen):
     """What, besides the audio, decides the diarizer's output and what is derived from it."""
-    return {**chosen, 'revision': DIARIZERS[chosen['diarizer']][2]}
+    name, _, revision, _ = DIARIZERS[chosen['diarizer']]
+    return {**chosen, 'revision': revision, 'runtime': runtime.result_fingerprint(name)}
 
 
-def _worker_result(audio, chosen):
+def _worker_result(audio, chosen, options):
     name, script, _, keys = DIARIZERS[chosen['diarizer']]
     record = runtime.ready(name)
     request = {key: chosen[key] for key in keys if key in chosen}
@@ -84,7 +83,8 @@ def _worker_result(audio, chosen):
     with tempfile.TemporaryDirectory(prefix='scribe-diarize-') as temporary:
         decoded = Path(temporary) / 'audio.wav'
         decode_audio(Path(audio), decoded)
-        return runtime.run_worker(name, runtime.command(name, script), {**request, 'audio': str(decoded)})
+        return runtime.run_worker(name, runtime.command(name, script), {**request, 'audio': str(decoded)},
+                                  timeout=runtime.worker_limit(options or {}, decoded))
 
 
 def diarize(audio, options=None, cache_dir=None, refresh=False):
@@ -93,13 +93,13 @@ def diarize(audio, options=None, cache_dir=None, refresh=False):
     name, _, revision, keys = DIARIZERS[chosen['diarizer']]
     identity = {'audio_sha256': file_sha(audio), 'diarizer': chosen['diarizer'], 'revision': revision,
                 'settings': {key: chosen[key] for key in keys if key in chosen},
-                'runtime': runtime.fingerprint(name)}
+                'runtime': runtime.result_fingerprint(name)}
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     folder = Path(cache_dir) if cache_dir else Path(load_settings()['paths']['transcript']) / '.diarization-cache'
     saved = folder / (key + '.json')
     if saved.is_file() and not refresh:
         return json.loads(saved.read_text(encoding='utf-8'))
-    result = _worker_result(audio, chosen)
+    result = _worker_result(audio, chosen, options)
     write_json(saved, result)
     return result
 

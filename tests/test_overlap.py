@@ -137,7 +137,7 @@ class LocalEngineOverlapTests(unittest.TestCase):
 
     @patch.dict('src.core.speech.local.diarization.DEFAULTS',{'overlap_min_seconds':0.5})
     def test_overlaps_come_from_the_non_exclusive_turns_and_reach_the_cache(self):
-        def worker(name, argv, request):
+        def worker(name, argv, request, timeout=None):
             if name == runtime.DIARIZE:
                 return {'turns': [turn('A', 0, 2), turn('B', 2, 4)],
                         'overlapping_turns': [turn('A', 0, 3), turn('B', 2, 4)]}

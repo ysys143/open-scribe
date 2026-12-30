@@ -50,7 +50,9 @@ class ModernTranscriber(BaseTranscriber):
         if chosen!='auto':
             provider=chosen
             selected=self.selected if chosen=='openrouter' else self.selected.split('/',1)[-1]
-        options=stage('asr').get('options',{}).get('provider_options')
+        from src.core.speech.adapters import hosted_options
+        opts=hosted_options(opts)
+        options=opts.get('provider_options')
         from src.core.speech.labels import DiarizedText,digest,label_units
         from src.core.speech.checkpoint import Checkpoint,ASRResult,ASRResponseError,response_text,write_json
         checkpoint=Checkpoint(self.config.TRANSCRIPT_PATH,audio_path,

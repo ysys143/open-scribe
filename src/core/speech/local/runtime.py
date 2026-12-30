@@ -5,16 +5,19 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import wave
 
 import httpx
 
 from src.core.config.document import load_settings
 from src.core.speech.checkpoint import ASRResponseError, write_json
 from src.core.speech.local.engines import (DIARIZATION_CHECKPOINT, DIARIZATION_REVISION, ENGINES,
-                                           NEMOTRON_CHECKPOINT, NEMOTRON_REVISION, tinyasr_pack)
+                                           NEMOTRON_CHECKPOINT, NEMOTRON_REVISION, TINYASR_SHA256, tinyasr_pack)
 
 HERE = Path(__file__).resolve().parent
 PYTHON_VERSION = '3.12'
@@ -58,10 +61,30 @@ def fingerprint(name):
         parts.append(NEMOTRON_REVISION)
     elif name == PYANNOTE:
         parts.append(DIARIZATION_REVISION)
+        # A copied model (--from) is told apart by its content.
+        copied = root() / 'pyannote' / 'model.sha256'
+        if copied.is_file():
+            parts.append(copied.read_text(encoding='utf-8'))
     else:
         engine = ENGINES['local/' + name]
         parts += [str(engine.checkpoint), str(engine.revision), json.dumps(engine.options, sort_keys=True)]
     return hashlib.sha256('\n'.join(parts).encode()).hexdigest()
+
+
+def worker_sources(name):
+    """The code that turns audio into a result."""
+    if name == DIARIZE:
+        script = 'nemotron.py'
+    elif name == PYANNOTE:
+        script = 'pyannote.py'
+    else:
+        script = ENGINES['local/' + name].worker
+    return ''.join((HERE / 'workers' / file).read_text(encoding='utf-8') for file in (script, '_pure.py'))
+
+
+def result_fingerprint(name):
+    """For cache keys: the installation and the worker code. A code change needs no new setup."""
+    return hashlib.sha256((fingerprint(name) + worker_sources(name)).encode()).hexdigest()
 
 
 def marker(name):
@@ -98,7 +121,44 @@ def command(name, script):
     return [python, '-I', str(HERE / 'workers' / script)]
 
 
-def run_worker(name, argv, request):
+def worker_limit(options, audio):
+    """Seconds a worker may take: the configured wait, plus twice the recording's length.
+
+    The slowest engine measured runs several times faster than real time, so only a stuck worker reaches it.
+    """
+    try:
+        with wave.open(str(audio), 'rb') as stream:
+            seconds = stream.getnframes() / stream.getframerate()
+    except (OSError, EOFError, wave.Error):
+        seconds = 0  # the worker will report the unreadable file itself
+    return int((options.get('request_timeout_seconds') or 1800) + 2 * seconds)
+
+
+def _wait(child, name, timeout):
+    """Wait for the worker, and take it down with us if we are stopped or it takes too long."""
+    previous = {}
+
+    def stopped(signum, frame):
+        raise SystemExit(128 + signum)
+
+    if threading.current_thread() is threading.main_thread():
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(signum) == signal.SIG_DFL:
+                previous[signum] = signal.signal(signum, stopped)
+    try:
+        return child.wait(timeout)
+    except subprocess.TimeoutExpired:
+        raise LocalRuntimeError(f'Local {name} worker was stopped after {timeout}s; raise '
+                                'stages.asr.options.request_timeout_seconds if the recording needs longer') from None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
+def run_worker(name, argv, request, timeout=None):
     """Run one worker on one request and return the JSON it wrote."""
     with tempfile.TemporaryDirectory(prefix='scribe-local-') as temporary:
         folder = Path(temporary)
@@ -106,12 +166,13 @@ def run_worker(name, argv, request):
         request_path = folder / 'request.json'
         write_json(request_path, {**request, 'output': str(output)})
         with (folder / 'worker.log').open('w+b') as log:
-            done = subprocess.run([*argv, str(request_path)], stdout=log, stderr=subprocess.STDOUT,
-                                  env=worker_environment())
-            if done.returncode != 0 or not output.is_file():
+            child = subprocess.Popen([*argv, str(request_path)], stdout=log, stderr=subprocess.STDOUT,
+                                     env=worker_environment())
+            code = _wait(child, name, timeout)
+            if code != 0 or not output.is_file():
                 log.seek(0)
                 tail = log.read().decode('utf-8', 'replace').strip().splitlines()[-12:]
-                raise LocalRuntimeError(f'Local {name} worker failed (exit {done.returncode}):\n' + '\n'.join(tail))
+                raise LocalRuntimeError(f'Local {name} worker failed (exit {code}):\n' + '\n'.join(tail))
         return json.loads(output.read_text(encoding='utf-8'))
 
 
@@ -134,12 +195,36 @@ def _python_environment(runtime):
     python = venv_python(runtime)
     if not python.is_file():
         _run([uv, 'venv', '--python', PYTHON_VERSION, python.parents[1]])
-    _run([uv, 'pip', 'install', '--python', python, '-r', HERE / 'requirements' / (runtime + '.txt')])
+    _run([uv, 'pip', 'install', '--require-hashes', '--python', python, '-r', HERE / 'requirements' / (runtime + '.txt')])
     return python
 
 
 def _snapshot(python, repository, revision):
     _run([python, '-I', HERE / 'workers/fetch.py', repository, revision, hub()], env=worker_environment(offline=False))
+
+
+def _download_tinyasr(checkpoint, revision, name, target):
+    """One model file, kept only if it is the published one."""
+    url = f'https://huggingface.co/{checkpoint}/resolve/{revision}/models/{name}.gz'
+    print('Downloading ' + url, flush=True)
+    packed = target.with_name(target.name + '.gz.part')
+    partial = target.with_name(target.name + '.part')
+    digest = hashlib.sha256()
+    try:
+        with httpx.stream('GET', url, follow_redirects=True, timeout=300) as response:
+            response.raise_for_status()
+            with packed.open('wb') as stream:
+                for block in response.iter_bytes():
+                    digest.update(block)
+                    stream.write(block)
+        if digest.hexdigest() != TINYASR_SHA256[name]:
+            raise LocalRuntimeError(f'{name} does not match its published checksum; nothing was installed')
+        with gzip.open(packed, 'rb') as source, partial.open('wb') as stream:
+            shutil.copyfileobj(source, stream)
+        partial.replace(target)
+    finally:
+        packed.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
 
 
 def _setup_tinyasr(engine, languages):
@@ -171,22 +256,9 @@ def _setup_tinyasr(engine, languages):
         stamp.write_text(commit)
     models = folder / 'models' / engine.revision
     models.mkdir(parents=True, exist_ok=True)
-    for name in ['silero_vad.onnx', 'tinylid.bin', 'tinypar.tpar'] + [pack + '.tzf' for pack in packs]:
-        target = models / name
-        if target.is_file():
-            continue
-        url = f'https://huggingface.co/{engine.checkpoint}/resolve/{engine.revision}/models/{name}.gz'
-        print('Downloading ' + url, flush=True)
-        partial = target.with_name(target.name + '.part')
-        with httpx.stream('GET', url, follow_redirects=True, timeout=300) as response:
-            response.raise_for_status()
-            with partial.with_suffix('.gz').open('wb') as stream:
-                for block in response.iter_bytes():
-                    stream.write(block)
-        with gzip.open(partial.with_suffix('.gz'), 'rb') as packed, partial.open('wb') as stream:
-            shutil.copyfileobj(packed, stream)
-        partial.with_suffix('.gz').unlink()
-        partial.replace(target)
+    for name in ['silero_vad.onnx', 'tinylid.bin'] + [pack + '.tzf' for pack in packs]:
+        if not (models / name).is_file():
+            _download_tinyasr(engine.checkpoint, engine.revision, name, models / name)
     installed = sorted(path.stem for path in models.glob('*.tzf'))
     return {'library': str(library), 'models': str(models), 'packs': installed}
 
@@ -204,16 +276,40 @@ def _setup_apple(languages):
     return {'binary': str(binary)}
 
 
+def _tree_sha256(folder):
+    digest = hashlib.sha256()
+    for path in sorted(p for p in folder.rglob('*') if p.is_file()):
+        digest.update(str(path.relative_to(folder)).encode() + b'\0')
+        with path.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+    return digest.hexdigest()
+
+
 def _setup_diarize(source_directory):
     python = _python_environment('pyannote')
+    folder = root() / 'pyannote'
+    target, stamp = folder / 'model', folder / 'model.sha256'
     if source_directory:
         source = Path(source_directory).expanduser().resolve()
         if not (source / 'config.yaml').is_file():
             raise LocalRuntimeError(f'No config.yaml in {source}')
-        target = root() / 'pyannote' / 'model'
+        # Copy aside first: a failed copy leaves the installed model and its record as they were.
+        folder.mkdir(parents=True, exist_ok=True)
+        staged = folder / 'model.new'
+        shutil.rmtree(staged, ignore_errors=True)
+        try:
+            shutil.copytree(source, staged, ignore=shutil.ignore_patterns('.cache'))
+            content = _tree_sha256(staged)
+        except BaseException:
+            shutil.rmtree(staged, ignore_errors=True)
+            raise
+        marker(PYANNOTE).unlink(missing_ok=True)
         shutil.rmtree(target, ignore_errors=True)
-        shutil.copytree(source, target, ignore=shutil.ignore_patterns('.cache'))
+        staged.rename(target)
+        stamp.write_text(content, encoding='utf-8')
         return {'model': str(target)}
+    stamp.unlink(missing_ok=True)
     try:
         _snapshot(python, DIARIZATION_CHECKPOINT, DIARIZATION_REVISION)
     except subprocess.CalledProcessError:
