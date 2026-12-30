@@ -521,13 +521,14 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     # Captions are not a transcription of the audio, and a local file of the same name can be another recording.
     former_jobs = [job for job in others if job['engine'] != 'youtube-transcript-api']
     usable = [job for job in former_jobs if not is_local_file or same_recording(config.TRANSCRIPT_PATH, job, input_path)]
-    if former_jobs and not usable and not getattr(args, 'engine_chosen', False) and not args.force:
+    done = existing_job and existing_job.get('transcription_completed')
+    if former_jobs and not usable and not done and not getattr(args, 'engine_chosen', False) and not args.force:
         print(f"\n[INFO] 같은 이름의 녹음을 {former_jobs[0]['engine']}로 전사한 적이 있지만 이 파일인지 확인되지 않아 "
               f"{args.engine}로 새로 전사합니다. 이전 파일은 _before_ 이름으로 남깁니다.")
     sent = existing_job and waiting_request(config.TRANSCRIPT_PATH,
                                             input_path if is_local_file else existing_job.get('download_path'), args.engine)
     if (usable and not getattr(args, 'engine_chosen', False) and not args.force and not translate_to and not sent
-            and not (existing_job and existing_job.get('transcription_completed'))):
+            and not done):
         # The file holds the text of the engine that wrote it last.
         former = max(usable, key=lambda job: str(job.get('updated_at') or ''))
         print(f"\n[INFO] 이미 {former['engine']}로 전사한 녹음이라 그 결과를 씁니다. 지금 기본 엔진으로 새로 전사하려면 "
