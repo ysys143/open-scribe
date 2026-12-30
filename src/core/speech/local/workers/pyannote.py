@@ -11,7 +11,9 @@ from pyannote.audio import Pipeline
 request = json.load(open(sys.argv[1], encoding='utf-8'))
 with wave.open(request['audio'], 'rb') as audio:
     rate = audio.getframerate()
-    samples = np.frombuffer(audio.readframes(audio.getnframes()), dtype='<i2').astype(np.float32) / 32768
+    # Divided in place, and the PCM bytes are dropped with the conversion: one copy of the recording, not three.
+    samples = np.frombuffer(audio.readframes(audio.getnframes()), dtype='<i2').astype(np.float32)
+samples /= 32768
 started = time.monotonic()
 pipeline = Pipeline.from_pretrained(request['model'])
 pipeline.segmentation_batch_size = request['segmentation_batch_size']
@@ -20,7 +22,7 @@ segmentation = pipeline._segmentation
 segmentation.step = request['segmentation_step'] * segmentation.duration
 pipeline.to(torch.device(request['device']))
 hints = {key: request[key] for key in ('num_speakers', 'min_speakers', 'max_speakers') if request.get(key)}
-output = pipeline({'waveform': torch.from_numpy(samples.copy())[None], 'sample_rate': rate}, **hints)
+output = pipeline({'waveform': torch.from_numpy(samples)[None], 'sample_rate': rate}, **hints)
 
 
 def turns(annotation):
