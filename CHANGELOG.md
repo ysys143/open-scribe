@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Add `soniox/stt-async-v6` (Soniox async file API) with speaker diarization: whole file up to 300 minutes, one labelled turn per speaker change. Configure `providers.soniox.api_key_file` / `SONIOX_API_KEY`.
+- Soniox translation: `--translate-to LANG` (or `stages.asr.options.translation_target`) adds a `→` line under each speaker turn. A saved transcript without that translation is transcribed again when the flag asks for it. Caches of other models keep their identity.
+- Upload and create requests are never retried; status and transcript reads retry transient errors. An interrupted or timed-out run resumes the same remote transcription. The remote file and transcription are deleted after the result is stored locally.
+- `settings.example.json` now uses `stages.asr.options.diarize: null`. Correction to the 0.3.2 upgrade note: `false` also turns diarization off when a diarizing model is chosen with `--engine`; use `null` (model default).
+
 ## 0.3.2 — 2026-11-24
 
 - Default ASR is now `openai/gpt-transcribe` (provider `auto`, direct OpenAI key when configured). It returns no speaker labels, so diarization stays off for it (an explicit `stages.asr.options.diarize: true` is rejected); select `--engine elevenlabs/scribe-v2` for diarization.

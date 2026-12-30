@@ -18,7 +18,8 @@ class ModelSpec:
     diarization: str
     default_provider: str='openrouter'
 
-REGISTRY={m:ModelSpec(m,'supported' if m=='elevenlabs/scribe-v2' else ('unsupported' if 'whisper' in m else 'unverified'), 'elevenlabs' if m=='elevenlabs/scribe-v2' else 'auto') for m in ASR_MODELS}
+DIARIZING={'elevenlabs/scribe-v2':'elevenlabs','soniox/stt-async-v6':'soniox'}
+REGISTRY={m:ModelSpec(m,'supported' if m in DIARIZING else ('unsupported' if 'whisper' in m else 'unverified'), DIARIZING.get(m,'auto')) for m in ASR_MODELS}
 
 class SpeechAdapter:
     def normalize(self,data)->NormalizedTranscript:
@@ -75,6 +76,12 @@ class ElevenLabsScribeAdapter(SpeechAdapter):
             return response.json()
         except httpx.HTTPError:raise ASRResponseError('ElevenLabs request outcome uncertain; not retried') from None
 
+def adapter_for(provider):
+    if provider=='soniox':
+        from src.core.speech.soniox import SonioxAdapter
+        return SonioxAdapter()
+    return ElevenLabsScribeAdapter() if provider=='elevenlabs' else OpenRouterSTTAdapter()
+
 def policy(model,options,provider='auto'):
     spec=REGISTRY[model]
     if provider=='auto':provider=spec.default_provider
@@ -85,6 +92,7 @@ def policy(model,options,provider='auto'):
     if enabled and spec.diarization!='supported':raise ASRResponseError('Diarization not supported or unverified for '+model)
     allowed={'openrouter','auto'}
     if model=='elevenlabs/scribe-v2':allowed={'openrouter','elevenlabs'}
+    if model=='soniox/stt-async-v6':allowed={'soniox'}
     if model in ('openai/gpt-transcribe','openai/whisper-1'):allowed.add('openai')
     if provider not in allowed:raise ASRResponseError('Unsupported model/provider binding: '+model+'/'+provider)
     if provider=='elevenlabs' and model!='elevenlabs/scribe-v2':raise ASRResponseError('Model not supported by ElevenLabs adapter')
@@ -92,7 +100,7 @@ def policy(model,options,provider='auto'):
 
 
 def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
-    from src.core.speech.labels import label_units,DiarizedText,digest
+    from src.core.speech.labels import label_units,DiarizedText,digest,with_translation
     from src.core.speech.audio import format_timestamp
     from src.core.speech.checkpoint import ASRResult
     parts=[];turns=[];spans=[];issues=[];position=0
@@ -104,7 +112,8 @@ def assemble(raws,model,adapter,timestamps=True,diarize=True,chunk_seconds=30):
             labelled=None
         else:
             labelled=label_units(data,index,offset,timestamps,format_timestamp) if diarize else None
-            rendered=labelled[0] if labelled else (f'[{format_timestamp(offset)}] ' if timestamps else '')+text
+            rendered=labelled[0] if labelled else with_translation(
+                (f'[{format_timestamp(offset)}] ' if timestamps else '')+text,text,data.get('translation'))
         if labelled:
             turns.extend(labelled[1]);spans.extend({**s,'start':s['start']+position,'end':s['end']+position} for s in labelled[2])
         else:
@@ -122,9 +131,17 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
     from src.core.speech.audio import get_audio_duration
     from src.core.speech.checkpoint import Checkpoint
     import time,threading
-    if get_audio_duration(str(source))>36000:raise ASRResponseError('Input exceeds 10 hour limit; not split')
-    adapter=ElevenLabsScribeAdapter() if provider=='elevenlabs' else OpenRouterSTTAdapter()
-    cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':options,'mode':'single'})
+    duration=get_audio_duration(str(source))
+    if duration>36000:raise ASRResponseError('Input exceeds 10 hour limit; not split')
+    identity=options
+    if provider=='soniox':
+        from src.core.speech.soniox import SonioxAdapter,MAX_SECONDS
+        if duration>MAX_SECONDS:raise ASRResponseError('Input exceeds the Soniox 300 minute limit; not split')
+        # A longer wait must still find the pending job, so it is not part of the cache identity.
+        identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
+    cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'})
+    if provider=='soniox':adapter=SonioxAdapter(cache.root/'pending.json',refresh)
+    else:adapter=adapter_for(provider)
     print('Single request; transcript streaming disabled. ASR progress: '+str(cache.root),flush=True)
     if cache.has(0) and not refresh:raw=cache.read(0)
     else:
@@ -135,10 +152,12 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         try:raw=adapter.request(source,model,options,enabled)
         finally:done.set();thread.join()
         cache.write(0,raw)
+        if provider=='soniox':adapter.finish()
     result=assemble([(0,raw)],model,adapter,timestamps,enabled)
     if all(i.get('code')=='empty_asr_response' for i in result.asr_issues) and not adapter.normalize(raw)['text'].strip():raise ASRResponseError('No ASR text; original response saved at '+str(cache.root))
     from src.core.speech.labels import friendly_speakers
     result=friendly_speakers(result)
     result.asr_cache=str(cache.root)
+    result.translation_target=options.get('translation_target')
     print(str(result),flush=True)
     return result

@@ -15,13 +15,18 @@ class DiarizedText(str):
         return value
 
 
+def with_translation(rendered,source,translation):
+    translation=(translation or '').strip()
+    return rendered+'\n  → '+translation if translation and translation!=source.strip() else rendered
+
+
 def label_units(data,index,offset,timestamps,stamp):
     units=data.get('words') or data.get('segments') or []
     if not any(u.get('speaker_id',u.get('speaker')) is not None for u in units):return None
     # Do not drop source text when the provider's labelled units are incomplete.
     if ''.join(''.join(u.get('text','') for u in units).split())!=''.join(data['text'].split()):return None
     turns=[]
-    explicit_spacing=any(u.get('type')=='spacing' or u.get('text','').isspace() for u in units)
+    explicit_spacing=data.get('verbatim_spacing') or any(u.get('type')=='spacing' or u.get('text','').isspace() for u in units)
     for unit in units:
         text=unit.get('text','')
         if not text:continue
@@ -31,8 +36,9 @@ def label_units(data,index,offset,timestamps,stamp):
             # Scribe includes explicit spacing events; segment-only responses may not.
             separator='' if explicit_spacing else ' '
             turns[-1]['text']+=separator+text
+            turns[-1]['translation']+=unit.get('translation','')
         else:
-            turns.append({'raw_speaker':speaker,'text':text,'start':unit.get('start')})
+            turns.append({'raw_speaker':speaker,'text':text,'start':unit.get('start'),'translation':unit.get('translation','')})
     text_parts=[];records=[];spans=[];position=0
     for number,turn in enumerate(turns):
         text=turn['text'].strip()
@@ -45,7 +51,7 @@ def label_units(data,index,offset,timestamps,stamp):
         if label:
             spans.append({'start':position+len(prefix),'end':position+len(prefix)+len(label),'label':label})
             prefix+=label+': '
-        rendered=prefix+text
+        rendered=with_translation(prefix+text,text,turn['translation'])
         text_parts.append(rendered);position+=len(rendered)+1
         records.append({'id':f'chunk{index}:turn{number}','speaker':label,'text':text})
     return '\n'.join(text_parts),records,spans

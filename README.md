@@ -8,13 +8,15 @@ scr ls 20           # 최근 20건
 scr "https://youtu.be/VIDEO_ID"
 scr "/path/to/audio.wav" --no-summary
 scr "URL" --engine elevenlabs/scribe-v2 --timestamp --srt
+scr "/path/to/meeting.m4a" --engine soniox/stt-async-v6   # 화자 분리
+scr "/path/to/meeting.m4a" --engine soniox/stt-async-v6 --translate-to ko   # 화자 분리 + 번역
 ```
 
 기존과 같이 영상 제목을 표시하고 전사 본문을 출력하며 제목 기반 TXT·요약 파일을 만듭니다.
 `--downloads`는 설정된 Downloads 경로에 제목 파일명을 그대로 복사합니다.
 `--no-stream`은 전사 본문 출력을 끕니다. 요약은 기본 활성화이며 `--no-summary`로 끕니다.
 
-- ASR 기본: `openai/gpt-transcribe`, OpenAI native 키가 있으면 직접 연결(화자 분리 없음). 화자 분리가 필요하면 `--engine elevenlabs/scribe-v2`
+- ASR 기본: `openai/gpt-transcribe`, OpenAI native 키가 있으면 직접 연결(화자 분리 없음). 화자 분리가 필요하면 `--engine soniox/stt-async-v6` 또는 `--engine elevenlabs/scribe-v2`(`stages.asr.options.diarize`가 false가 아니어야 함)
 - 텍스트 기본: `openai/gpt-6-luna`, 같은 모델의 native 키가 있으면 직접 연결
 - 다른 ASR 모델과 기존 엔진: `scribe --help`
 - 모델 설정: `${OPEN_SCRIBE_SETTINGS:-~/.config/open-scribe/settings.json}`의 stages 모델·options
@@ -133,11 +135,23 @@ partial로 남습니다. 모든 청크가 비거나 응답 형식이 잘못됐�
 `scr models`는 화자 분리 지원·미지원·미확인을 구분합니다. Scribe v2는 기본적으로 ElevenLabs
 직접 API에 전체 파일을 한 번 전송하며 중간 본문 스트리밍을 강제로 끕니다. 업로드 전송량과
 응답 대기 시간만 표시합니다. 서버 전사 진행률은 추정하지 않습니다.
-`stages.asr.provider`로 auto/elevenlabs/openrouter/openai를 고릅니다. ElevenLabs 인증은
+`stages.asr.provider`로 auto/elevenlabs/soniox/openrouter/openai를 고릅니다. ElevenLabs 인증은
 `providers.elevenlabs.api_key_file`과 `ELEVENLABS_API_KEY` 변수 참조를 사용합니다.
-`options.diarize`는 true/false/null, `request_timeout_seconds`는 기본 1800초입니다.
+`options.diarize`는 true/false/null(null은 모델 기본값: 지원 모델은 켜고 나머지는 끔), `request_timeout_seconds`는 기본 1800초입니다.
 기존 ElevenLabs provider_options는 읽기 호환되며 상충하는 diarize 설정은 오류로 처리합니다.
 지원하지 않거나 미확인 모델에 화자 분리를 강제하면 호출 전에 중단합니다.
+
+### Soniox
+
+`soniox/stt-async-v6`는 Soniox 비동기 API로 전체 파일(최대 300분)을 전사하고 화자를 분리합니다.
+`providers.soniox.api_key_file`과 `SONIOX_API_KEY` 변수 참조를 사용합니다. 언어는
+`options.language`를 힌트로 보냅니다. 파일 올리기, 전사 생성, 상태 조회, 결과 저장 뒤 원격 파일과
+전사 삭제 순서로 동작합니다. 생성 요청은 재시도하지 않고 상태·결과 조회만 일시적 오류에 재시도합니다.
+중간에 끊기거나 `request_timeout_seconds`를 넘기면 같은 명령을 다시 실행해 기존 전사를 이어받습니다.
+
+번역은 `--translate-to ko`(두 글자 언어 코드) 또는 `stages.asr.options.translation_target`으로 켭니다.
+Soniox가 전사와 함께 번역하며, 각 화자 발화 아래에 `→` 줄로 붙습니다. 저장된 전사에 그 언어의 번역이 없는데
+`--translate-to`를 주면 다시 전사합니다(유료). `--translate`(LLM 번역 파일)와는 별개라 둘을 함께 쓸 필요는 없습니다.
 
 `scr repair JOB_ID [--cache PATH]`는 원본 해시와 모델이 일치하는 캐시를 오프라인으로 재해석합니다.
 파생 파일을 만들고 해당 작업의 경로를 바꾸되 이전 파일을 보존합니다. 요약·Notion·ASR을 호출하지

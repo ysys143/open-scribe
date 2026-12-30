@@ -3,7 +3,7 @@ import argparse,json,sqlite3,subprocess,shlex
 from pathlib import Path
 from src.core.config.settings import Config
 from src.core.speech.checkpoint import file_sha,write_json
-from src.core.speech.adapters import assemble,OpenRouterSTTAdapter,ElevenLabsScribeAdapter
+from src.core.speech.adapters import assemble,adapter_for
 from src.core.speech.labels import save_context,digest
 from src.core.presentation.files import sanitize_filename,copy_to_downloads
 
@@ -30,7 +30,7 @@ def main(argv):
     status=json.loads((cache/'status.json').read_text()) if (cache/'status.json').exists() else {}
     expected=status.get('total_chunks',len(raws))
     if [n for n,_ in raws]!=list(range(expected)):raise ValueError('Incomplete cache; no inference started')
-    contract=meta['contract'];adapter=ElevenLabsScribeAdapter() if contract['provider']=='elevenlabs' else OpenRouterSTTAdapter()
+    contract=meta['contract'];adapter=adapter_for(contract['provider'])
     text=assemble(raws,row['engine'],adapter,True,True,contract.get('chunk_seconds',30))
     base=Config.TRANSCRIPT_PATH/f'{sanitize_filename(row["title"])}_job{args.job}_diarized';target=Path(str(base)+'.txt')
     target.parent.mkdir(parents=True,exist_ok=True);target.write_text(str(text),encoding='utf-8');save_context(str(base)+'_diarization.json',text)
