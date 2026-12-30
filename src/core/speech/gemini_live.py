@@ -19,7 +19,7 @@ import wave
 
 from src.core.speech.audio import format_timestamp
 from src.core.speech.checkpoint import ASRResponseError,write_json
-from src.core.speech.gemini import GeminiAdapter,api_key,options_for
+from src.core.speech.gemini import GeminiAdapter,api_key,options_for,redact
 
 WS_URL='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
 TRANSCRIBE_MODEL='google/gemini-transcribe-live-1'
@@ -83,7 +83,7 @@ def connect(url,key):
 
 def _closed(error):
     frame=getattr(error,'rcvd',None)
-    return f'close {frame.code} {frame.reason}'.strip() if frame else type(error).__name__
+    return redact(f'close {frame.code} {frame.reason}'.strip()) if frame else type(error).__name__
 
 
 class Session:
@@ -99,7 +99,7 @@ class Session:
         except ValueError:return None
 
     def handle(self,raw):
-        message=json.loads(raw)
+        message=redact(json.loads(raw))
         if 'goAway' in message and not self.go_away:
             self.go_away=True
             low=self.position;high=min(self.end,low+GO_AWAY_SECONDS*RATE*2)

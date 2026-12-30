@@ -6,10 +6,12 @@ and /docs/background-execution.
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
 import uuid
+from urllib.parse import quote,quote_plus
 import httpx
 
 from src.core.providers.models import _retry_after,credential
@@ -35,6 +37,20 @@ def api_key():
     key=credential('gemini')
     if not key:raise ASRResponseError('Configure providers.gemini.api_key_file (GEMINI_API_KEY)')
     return key
+
+
+def redact(value):
+    """Google error messages can quote the key: remove it from whatever the server sends back."""
+    key=credential('gemini')
+    if not key:return value
+    forms=sorted({key,quote(key,safe=''),quote(key),quote_plus(key)},key=len,reverse=True)
+    pattern=re.compile('|'.join(map(re.escape,forms)),re.IGNORECASE)
+    def walk(item):
+        if isinstance(item,str):return pattern.sub('[redacted]',item)
+        if isinstance(item,dict):return {walk(k):walk(v) for k,v in item.items()}
+        if isinstance(item,list):return [walk(v) for v in item]
+        return item
+    return walk(value)
 
 
 def options_for(options):
@@ -326,7 +342,7 @@ class GeminiAdapter(SpeechAdapter):
                     raise ASRResponseError('Gemini interaction no longer exists; run the same command again to start over')
                 if response.status_code>=400:
                     raise ASRResponseError(f'Gemini read HTTP {response.status_code}{_reason(response)}; run the same command again to resume')
-                try:job=response.json();status=job['status']
+                try:job=redact(response.json());status=job['status']
                 except (ValueError,KeyError,TypeError):raise ASRResponseError('Gemini returned an unreadable status; run again to resume') from None
                 if status in ('completed','incomplete','requires_continuation'):break
                 if status!='in_progress':
@@ -344,6 +360,6 @@ class GeminiAdapter(SpeechAdapter):
 
 
 def _reason(response):
-    """The server's own error message; it never carries the key, which travels in a header."""
-    try:return ': '+str(response.json()['error']['message'])[:300]
+    """The server's own error message, without the key and then shortened."""
+    try:return ': '+redact(str(response.json()['error']['message']))[:300]
     except (ValueError,KeyError,TypeError):return ''

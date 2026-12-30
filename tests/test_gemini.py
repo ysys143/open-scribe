@@ -30,7 +30,7 @@ STEPS=[{'type':'model_output','content':[{'type':'text','text':TEXT,'annotations
 class Api:
     """Files and Interactions endpoints. `answers` overrides one call: status code, or 'drop'."""
     def __init__(self):
-        self.calls=[];self.bodies=[];self.statuses=[];self.answers={};self.files=set();self.jobs=set();self.uploads=[]
+        self.key='fixture';self.message='refused by the mock';self.extra={};self.calls=[];self.bodies=[];self.statuses=[];self.answers={};self.files=set();self.jobs=set();self.uploads=[]
         api=self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
@@ -48,14 +48,14 @@ class Api:
                 elif name=='POST /v1beta/interactions':name='create'
                 api.calls.append(name)
                 key=self.headers.get('x-goog-api-key')
-                assert name=='upload-bytes' or key=='fixture',name
+                assert name=='upload-bytes' or key==api.key,name
                 forced=api.answers.get(name)
                 forced=forced.pop(0) if forced else None
                 if name=='create':api.bodies.append(json.loads(data))
                 if forced=='drop':
                     if name=='create':api.jobs.add('lost')
                     self.close_connection=True;return
-                if forced:return self.answer(forced,{'error':{'message':'refused by the mock'}})
+                if forced:return self.answer(forced,{'error':{'message':api.message}})
                 if name=='upload-start':
                     file=json.loads(data)['file']['name'];api.files.add(file)
                     return self.answer(200,{},[('x-goog-upload-url',f'{api.url}/session/{file.split("/")[1]}')])
@@ -68,7 +68,7 @@ class Api:
                 if name=='poll':
                     status=api.statuses.pop(0) if api.statuses else 'completed'
                     return self.answer(200,{'id':path.split('/')[-1],'status':status,
-                                            'steps':STEPS if status in ('completed','incomplete') else []})
+                                            'steps':STEPS if status in ('completed','incomplete') else [],**api.extra})
                 if self.command=='DELETE':
                     api.files.discard(path.removeprefix('/v1beta/'));api.jobs.discard(path.split('/')[-1])
                     return self.answer(200,{})
@@ -85,7 +85,7 @@ class Live:
     """Records the audio of every connection and names what each 100 ms block said."""
     def __init__(self,translate=False):
         self.translate=translate;self.setups=[];self.audio=[];self.keys=[];self.go_away_at=None;self.drop_at=None
-        self.refuse_setup=False;self.unfinished=False;self.endless_silence=False;self.lag=0
+        self.refuse_setup=False;self.reason='bad setup';self.key='fixture';self.unfinished=False;self.endless_silence=False;self.lag=0
         self.server=serve(self.handle,'127.0.0.1',0)
         self.url=f'ws://127.0.0.1:{self.server.socket.getsockname()[1]}'
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
@@ -93,7 +93,7 @@ class Live:
     def handle(self,socket):
         self.keys.append(socket.request.headers.get('x-goog-api-key'))
         self.setups.append(json.loads(socket.recv())['setup'])
-        if self.refuse_setup:socket.close(1007,'bad setup');return
+        if self.refuse_setup:socket.close(1007,self.reason);return
         socket.send(json.dumps({'setupComplete':{}}).encode())   # the real service sends binary frames
         received=bytearray();number=len(self.audio);self.audio.append(received);blocks=0;waiting=[]
         def content(value):socket.send(json.dumps({'serverContent':value}).encode())
@@ -158,7 +158,7 @@ class Case(unittest.TestCase):
         options=dict(options or {})
         if model!=FILE:options.setdefault('provider_options',{'gemini':{'send_speed':20}})
         enabled=policy(model,{'diarize':diarize})[2]
-        patches=[patch.object(gemini,'credential',return_value='fixture'),patch.object(gemini.time,'sleep'),
+        patches=[patch.object(gemini,'credential',return_value=getattr(server,'key','fixture')),patch.object(gemini.time,'sleep'),
                  patch.object(gemini_live,'QUIET_SECONDS',0.3),contextlib.redirect_stdout(self.output)]
         if isinstance(server,Api):
             patches+=[patch.object(gemini,'BASE_URL',server.url+'/v1beta'),
@@ -391,6 +391,50 @@ class LiveTests(Case):
         raw=json.loads(self.leftovers('*/0.json')[0].read_text(encoding='utf-8'))
         replay=assemble([(0,raw)],TRANSLATE,gemini.GeminiAdapter(),True,False)
         self.assertEqual(replay.replace('chunk0/',''),str(first));self.assertEqual(replay.asr_issues,[])
+
+
+SECRET='AIza/se+cret=value'
+ECHOED='denied api_key:'+SECRET+' at ?key=AIza%2Fse%2Bcret%3Dvalue'
+
+
+class SecretTests(Case):
+    """Google error messages can quote the key; it must not reach an exception, the output or the cache."""
+    def clean(self,text):
+        for form in (SECRET,'AIza%2Fse%2Bcret%3Dvalue'):self.assertNotIn(form,text)
+
+    def raised(self,model,server):
+        with self.assertRaises(ASRResponseError) as caught:self.run_request(model,server)
+        self.clean(str(caught.exception));self.clean(self.output.getvalue())
+        return str(caught.exception)
+
+    def api(self):
+        api=self.mock(Api());api.key=SECRET;api.message=ECHOED;return api
+
+    def test_refused_request(self):
+        api=self.api();api.answers['create']=[400]
+        self.assertIn('denied',self.raised(FILE,api))
+
+    def test_message_is_redacted_before_it_is_shortened(self):
+        api=self.api();api.message='x'*290+SECRET;api.answers['create']=[400]
+        with self.assertRaises(ASRResponseError) as caught:self.run_request(FILE,api)
+        self.assertNotIn(SECRET[:6],str(caught.exception))
+
+    def test_refused_poll(self):
+        api=self.api();api.answers['poll']=[400]
+        self.raised(FILE,api)
+
+    def test_failed_job(self):
+        api=self.api();api.statuses=['failed'];api.extra={'error':{'message':ECHOED}}
+        self.raised(FILE,api)
+
+    def test_stored_response(self):
+        api=self.api();api.extra={'note':ECHOED}
+        self.run_request(FILE,api)
+        for path in self.leftovers('**/*.json'):self.clean(path.read_text(encoding='utf-8'))
+
+    def test_live_close_reason(self):
+        live=self.mock(Live());live.key=SECRET;live.refuse_setup=True;live.reason=ECHOED[:110]
+        self.raised(LIVE,live)
 
 
 class CliTests(unittest.TestCase):

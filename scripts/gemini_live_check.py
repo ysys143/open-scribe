@@ -87,7 +87,7 @@ def main():
 
     original=gemini_live.Session.handle
     def handle(session,raw):
-        wire.write(json.dumps({'t':round(time.monotonic(),2),'sent_s':session.position/32000,'message':shape(json.loads(raw))},ensure_ascii=False)+'\n');wire.flush()
+        wire.write(json.dumps({'t':round(time.monotonic(),2),'sent_s':session.position/32000,'message':shape(gemini.redact(json.loads(raw)))},ensure_ascii=False)+'\n');wire.flush()
         return original(session,raw)
     gemini_live.Session.handle=handle
 
