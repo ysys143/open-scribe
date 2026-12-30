@@ -228,18 +228,20 @@ HANGUL=re.compile('[\uac00-\ud7a3]')
 
 
 def _by_word(tokens):
-    """Tokens can be pieces of a word (Soniox). White space starts a word; punctuation belongs to the word before."""
-    words=[];previous=None          # the latest token that had letters
+    """Tokens can be pieces of a word (Soniox). White space starts a word, and so does another speaker
+    heard by the service; punctuation belongs to the word before."""
+    words=[];previous=speaker=None          # the latest token that had letters, and its label
     for token in tokens:
         text=token.get('text') or ''
         letters=any(character.isalnum() for character in text)
         before=(words[-1][-1].get('text') or '') if words else ''
         if (not words or text[:1].isspace() or before.strip() and before[-1:].isspace()
                 or letters and previous is not None
-                and (UNSPACED.search(text) or UNSPACED.search(previous) and not HANGUL.search(text))):
+                and (UNSPACED.search(text) or UNSPACED.search(previous) and not HANGUL.search(text)
+                     or token.get('speaker') and speaker and token['speaker']!=speaker)):
             words.append([token])
         else:words[-1].append(token)
-        if letters:previous=text
+        if letters:previous,speaker=text,token.get('speaker')
     return words
 
 

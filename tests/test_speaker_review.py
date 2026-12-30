@@ -43,6 +43,12 @@ class WordTests(unittest.TestCase):
                      [token('你好',0,500),token('。',500,520),token('是的',1000,1300),token('。',1300,1320)]):
             self.assertEqual(speakers(said,[(0,.6,'a'),(.9,2,'b')]),'aabb')
 
+    def test_a_change_of_the_services_speaker_ends_a_word_without_a_space(self):
+        said=[token('안녕',0,400),token('하세요',400,900),token('.',900,950,'2'),token('네',1000,1400,'2'),token('네.',1400,1700,'2')]
+        self.assertEqual(speakers(said,[(0,.96,'a'),(.97,2,'b')]),'aaabb')
+        unlabelled=[token('안녕',0,400),token('하세요',400,900,None)]
+        self.assertEqual(speakers(unlabelled,[(0,.4,'a'),(.4,.9,'b')]),'bb')
+
     def test_a_translation_still_follows_its_words(self):
         said=[token('좋',0,200),token('아요.',200,900),{'text':'Good.','speaker':'1','translation_status':'translation'}]
         self.assertEqual(speakers(said,[(0,.2,'a'),(.2,1,'b')]),'bbb')
