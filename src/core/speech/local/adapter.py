@@ -8,7 +8,7 @@ from src.core.speech.local.engines import ENGINES, check_language
 from src.core.speech.local.merge import spaced_words
 
 
-SEGMENT_CODES = {'unaligned': 'unaligned_segment', 'not_transcribed': 'untranscribed_segment'}
+SEGMENT_CODES = {'not_transcribed': 'untranscribed_segment'}
 
 
 def _clock(seconds):
@@ -17,12 +17,9 @@ def _clock(seconds):
 
 
 def warning_text(model, issue):
-    if issue['code'] in SEGMENT_CODES.values():
+    if issue['code'] == 'untranscribed_segment':
         where = f'{_clock(issue["start"])}-{_clock(issue["end"])}'
-        if issue['code'] == 'untranscribed_segment':
-            return f'{where} could not be transcribed; the gap is marked in the transcript.'
-        return (f'{where}: word times could not be made. The text is kept there without them and may be wrong '
-                '(a repetition or invented words); check it against the audio.')
+        return f'{where} could not be transcribed; the gap is marked in the transcript.'
     if issue['code'] == 'untimed_text':
         return (f'{issue["pieces"]} pieces of the transcript had no word time; they take the time and speaker of the '
                 'word before them.')
@@ -57,6 +54,8 @@ class LocalAdapter(SpeechAdapter):
                  'runtime': runtime.result_fingerprint(engine.name)}
         if engine.runtime == 'whisper':
             value['chunk_seconds'] = [chunks.MIN_SECONDS, chunks.MAX_SECONDS]
+        elif engine.worker == 'cohere.py':
+            value['chunk_seconds'] = [chunks.PIECE_MIN_SECONDS, chunks.PIECE_MAX_SECONDS, chunks.SMALLEST_SECONDS]
         if diarize:
             value['diarization'] = diarization.result_identity(diarization.diarization_options(options))
         return value
@@ -89,7 +88,7 @@ class LocalAdapter(SpeechAdapter):
         if diarize and words:
             print(f'[{model}] separating speakers', flush=True)
             found = diarization.add_speakers(path, words, options, refresh=self.refresh)
-            # A block of text covering a whole segment has no single speaker.
+            # A marked gap has no speaker.
             blocks = {(segment['start'], segment['end']) for segment in failed}
             for unit in found['words']:
                 if (unit['start'], unit['end']) in blocks:
@@ -104,6 +103,10 @@ class LocalAdapter(SpeechAdapter):
                    'revision': engine.revision, 'setup': record}
         if engine.runtime == 'whisper':
             request['chunks'] = chunks.quiet_chunks(audio)
+        elif engine.worker == 'cohere.py':
+            pieces = chunks.quiet_chunks(audio, chunks.PIECE_MIN_SECONDS, chunks.PIECE_MAX_SECONDS)
+            request.update(chunks=chunks.join_tail(pieces, chunks.SHORTEST_TAIL_SECONDS),
+                           smallest=chunks.SMALLEST_SECONDS)
         return request
 
     def worker_command(self, engine, record):

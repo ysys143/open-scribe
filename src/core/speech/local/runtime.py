@@ -79,7 +79,8 @@ def worker_sources(name):
         script = 'pyannote.py'
     else:
         script = ENGINES['local/' + name].worker
-    return ''.join((HERE / 'workers' / file).read_text(encoding='utf-8') for file in (script, '_pure.py'))
+    files = [script, '_pure.py'] + (['../chunks.py'] if script == 'cohere.py' else [])
+    return ''.join((HERE / 'workers' / file).read_text(encoding='utf-8') for file in files)
 
 
 def result_fingerprint(name):
