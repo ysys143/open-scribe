@@ -17,8 +17,8 @@ import time
 # (bytes at zero length, bytes per second). Keyed by the runtime name.
 NEED = {'diarize': (2.03e9, 1.7e9 / (96 * 60)), 'diarize-nemotron-3': (1.5e9, 1.5e9 / (96 * 60))}
 # community-1 only. Measured on MPS at segmentation step 0.1: batch 8, 32 and 64 took 2.5, 5.3 and 8.3 GB for 28x,
-# 33x and 31x real time, about 0.1 GB per step of the batch size. So no run starts above 8 on its own, and a
-# smaller one buys little: 8 to 1 is an estimated 0.7 GB.
+# 33x and 31x real time, about 0.1 GB per step of the batch size. So no run starts above 8 on its own. Below 8 the
+# line is an upper bound: on 2 h 08 min, 8, 4, 2 and 1 took 3.77, 3.76, 3.45 and 2.41 GB (estimated 4.3 to 3.6).
 BATCH_KEYS = ('segmentation_batch_size', 'embedding_batch_size')
 BATCHES = (8, 4, 2, 1)
 PER_BATCH = 0.1e9
