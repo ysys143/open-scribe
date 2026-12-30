@@ -13,7 +13,7 @@ import httpx
 from src.core.providers.models import _retry_after,credential
 from src.core.speech.adapters import SpeechAdapter,UploadProgress
 from src.core.speech.checkpoint import ASRResponseError,write_json
-from src.core.speech.gemini import local_diarization,redact_key
+from src.core.speech.gemini import _spell,local_diarization,redact_key
 from src.core.speech.soniox import SonioxAdapter,UncertainOutcome
 
 URL='https://apis.daglo.ai/stt/v1/async/transcripts'
@@ -92,23 +92,44 @@ def _seconds(value):
     except (AttributeError,TypeError,ValueError):return None
 
 
+def _pieces(result):
+    """[(text, its word or None)] of one result: the words, or, where the transcript says more than they do,
+    the transcript with the words placed in it and the rest belonging to no word."""
+    words=[w for w in result.get('words') or [] if isinstance(w,dict) and str(w.get('word') or '')]
+    transcript=str(result.get('transcript') or '').strip()
+    if transcript:
+        pieces=_spell(transcript,[{**w,'text':str(w['word'])} for w in words])
+        if any(word is None for _,word in pieces):return pieces
+    return [(str(w['word']),w) for w in words]
+
+
 def _tokens(results):
     """Daglo words in the token shape sentences() reads. A word carries the space before it (seen live) or
-    after it (documented): the words joined are the transcript either way."""
+    after it (documented): the words joined are the transcript either way. Text that no word accounts for is
+    kept without a time and marked 'mismatch'."""
     tokens=[]
     for result in results:
         if not isinstance(result,dict):continue
-        first=True
-        for word in result.get('words') or []:
-            if not isinstance(word,dict) or not str(word.get('word') or ''):continue
-            text=str(word['word'])
-            if first and tokens and not text[:1].isspace() and not tokens[-1]['text'][-1:].isspace():text=' '+text
-            first=False
+        labelled=any(isinstance(w,dict) and w.get('speaker') not in (None,'') for w in result.get('words') or [])
+        for number,(text,word) in enumerate(_pieces(result)):
+            if number==0 and tokens and not text[:1].isspace() and not tokens[-1]['text'][-1:].isspace():text=' '+text
+            if word is None:
+                tokens.append({'text':text,'speaker':'?' if labelled else None,'start_ms':None,'end_ms':None,'mismatch':True})
+                continue
             start,end=_seconds(word.get('startTime')),_seconds(word.get('endTime'))
             tokens.append({'text':text,'speaker':None if word.get('speaker') in (None,'') else str(word['speaker']),
                            'start_ms':None if start is None else round(start*1000),
                            'end_ms':None if end is None else round(end*1000)})
     return tokens
+
+
+def report_missing_words(result):
+    """Add to a finished transcript what is wrong with the saved response it was made from."""
+    raw=json.loads((Path(result.asr_cache)/'0.json').read_text(encoding='utf-8'))
+    found=DagloAdapter().issues(raw)
+    if found:print('[WARN] daglo: some text came without word times or speakers; the transcript keeps it, '
+                   'check it against the recording',flush=True)
+    result.asr_issues+=found
 
 
 class DagloAdapter(SpeechAdapter):
@@ -120,9 +141,7 @@ class DagloAdapter(SpeechAdapter):
     def normalize(self,data):
         if not (isinstance(data,dict) and isinstance(data.get('sttResults'),list)):return super().normalize(data)
         tokens=_tokens(data['sttResults'])
-        if not tokens:
-            text=' '.join(str(r.get('transcript') or '').strip() for r in data['sttResults'] if isinstance(r,dict))
-            return super().normalize({'text':text.strip()})
+        if not tokens:return super().normalize({'text':''})
         local=data.get('local_speakers')
         if local:
             from src.core.speech.gemini import apply_local_speakers
@@ -131,6 +150,11 @@ class DagloAdapter(SpeechAdapter):
         result=SonioxAdapter().normalize({'tokens':tokens,'text':source,'verbatim_spacing':True})
         if local:result.update(overlaps=local['overlaps'],speaker_limit_reached=local['speaker_limit_reached'])
         return result
+
+    def issues(self,raw):
+        results=raw.get('sttResults') if isinstance(raw,dict) else None
+        missing=isinstance(results,list) and any(t.get('mismatch') for t in _tokens(results))
+        return [{'code':'word_annotations_mismatch'}] if missing else []
 
     def _client(self,timeout):
         key=credential('daglo')

@@ -269,6 +269,38 @@ class RecoveryTests(Case):
         for path in (self.folder/'out').rglob('*.json'):self.assertNotIn(TOKEN,path.read_text(encoding='utf-8'))
 
 
+class MissingWordTests(Case):
+    """Text the words do not account for is kept and reported, never dropped."""
+    def raw(self,*results):
+        return {'sttResults':[{'transcript':text,'words':words} for text,words in results]}
+
+    def test_text_beyond_the_words_stays_in_the_transcript(self):
+        adapter=daglo.DagloAdapter()
+        for name,raw,text in (
+            ('words stop short',self.raw(('첫 문장. 그리고 더.',[said('첫 문장.','1',0)])),'첫 문장. 그리고 더.'),
+            ('a result without words',self.raw(('첫 문장.',[said('첫 문장.','1',0)]),('둘째 문장.',[])),'첫 문장. 둘째 문장.'),
+            ('no words at all',self.raw(('둘째 문장.',[])),'둘째 문장.')):
+            with self.subTest(name):
+                self.assertEqual(adapter.normalize(raw)['text'].strip(),text)
+                self.assertEqual([i['code'] for i in adapter.issues(raw)],['word_annotations_mismatch'])
+
+    def test_words_that_cover_the_text_raise_nothing(self):
+        for words in (WORDS,[said('안녕하세요. ','1',100),said('네, ','2',1000),said('반갑습니다. ','2',1400)]):
+            self.assertEqual(daglo.DagloAdapter().issues(self.raw((''.join(w['word'] for w in words),words))),[])
+
+    def test_the_engine_reports_it_on_the_result(self):
+        from src.core.speech.transcribers import modern
+        self.api.words=WORDS
+        real=daglo.DagloAdapter.request
+        def cut(adapter,*args):
+            raw=real(adapter,*args);raw['sttResults'][0]['words']=raw['sttResults'][0]['words'][:1];return raw
+        with self.mocked(),patch.object(daglo.DagloAdapter,'request',cut),\
+             patch.object(modern,'stage',return_value={'options':{}}),patch.object(modern,'credential',return_value=TOKEN):
+            result=modern.ModernTranscriber(self.config,MODEL).transcribe(str(self.source),return_timestamps=True)
+        self.assertIn('반갑습니다',result)
+        self.assertEqual([i['code'] for i in result.asr_issues],['word_annotations_mismatch'])
+
+
 class LimitTests(Case):
     def test_four_hours_and_two_gigabytes_are_refused_before_anything_is_sent(self):
         self.fails('4 hour',duration=4*3600+1)

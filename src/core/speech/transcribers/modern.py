@@ -44,9 +44,13 @@ class ModernTranscriber(BaseTranscriber):
         if self.selected.startswith(('local/','google/','daglo/')) or preferred in ('local','gemini','daglo'):preferred='auto'
         spec,chosen,enabled=policy(self.selected,opts,preferred)
         if spec.diarization=='supported' or chosen=='gemini':
-            return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
+            result=single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
                                   discard_pending=kwargs.get('discard_pending',False),
                                   cached_only=kwargs.get('cached_only',False),on_response=kwargs.get('on_response'))
+            if chosen=='daglo':
+                from src.core.speech.daglo import report_missing_words
+                report_missing_words(result)
+            return result
         provider,selected=route(self.selected)
         if chosen!='auto':
             provider=chosen
