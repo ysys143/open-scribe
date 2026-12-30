@@ -1,4 +1,4 @@
-# Open-Scribe 0.3.2
+# Open-Scribe 0.4.0
 
 Homebrew 0.2.4의 CLI·출력·파일 처리에 최신 모델 연결을 적용한 소스 버전입니다.
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-31
 
 - Default ASR is now `soniox/stt-async-v6` instead of `openai/gpt-transcribe`: on the four compared sets of recordings it cost about a third and made fewer errors (`docs/research/2026-12/asr-pareto.md`). It needs `SONIOX_API_KEY` and separates speakers unless `stages.asr.options.diarize` is `false`; its labels are unreliable with many speakers. **Upgrade:** a `settings.json` that names a model keeps it; to adopt the default set `stages.asr.model` to `soniox/stt-async-v6` and `stages.asr.provider` to `auto`. A file without a model now uses Soniox, unless it sets `stages.asr.provider` to `openai` or `openrouter`, which keeps `openai/gpt-transcribe`. Soniox takes at most 300 minutes per file and prints the text at the end, not piece by piece (`--stream`).
 - A recording that is already transcribed is not transcribed and paid for again because the default engine changed: without `--engine` the saved result is used and named. When an engine named with `--engine`, or `--force`, replaces another engine's transcript of the same title, the previous files are kept as `<title>_before_<hash>`.
