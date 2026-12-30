@@ -199,12 +199,26 @@ def run_worker(name, argv, request, timeout=None):
         if not held:
             raise LocalRuntimeError(f'Another local diarization was still running after {guard.LOCK_WAIT_SECONDS}s')
         seconds = _audio_seconds(request.get('audio'))
-        problem = guard.memory_problem(name, seconds)
+        fixed = request.get('fixed_batches') or []
+        given = [key for key in guard.BATCH_KEYS if key in request]
+        automatic = [key for key in given if key not in fixed]
+        if automatic:
+            batch, problem = guard.start_batch(name, seconds, [request[key] for key in fixed])
+        else:
+            batch = max((request[key] for key in given), default=guard.BATCHES[0])
+            problem = guard.memory_problem(name, seconds, batch)
         if problem:
             raise LocalRuntimeError(problem)
+        request = {**request, **{key: min(batch, request[key]) for key in automatic}}
         if request.get('device') == 'mps':
-            request = {**request, 'gpu_memory_bytes': guard.gpu_limit_bytes(name, seconds)}
-        return _run_worker(name, argv, request, timeout)
+            largest = max((request[key] for key in given), default=guard.BATCHES[0])
+            request['gpu_memory_bytes'] = guard.gpu_limit_bytes(name, seconds, largest)
+        result = _run_worker(name, argv, request, timeout)
+        used = {key: (result.get('batch_sizes') or request)[key] for key in automatic}
+        if any(size < guard.BATCHES[0] for size in used.values()):
+            print('[INFO] Local diarization lowered its batch size to fit the memory: '
+                  + ', '.join(f'{key.split("_")[0]} {size}' for key, size in used.items()), flush=True)
+        return result
 
 
 def _run_worker(name, argv, request, timeout):

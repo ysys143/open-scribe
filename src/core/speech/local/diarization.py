@@ -23,7 +23,7 @@ import tempfile
 
 from src.core.config.document import load_settings
 from src.core.speech.checkpoint import file_sha, write_json
-from src.core.speech.local import runtime
+from src.core.speech.local import guard, runtime
 from src.core.speech.local.engines import (DIARIZATION_REVISION, NEMOTRON_CHECKPOINT, NEMOTRON_REVISION,
                                            check_local_settings)
 from src.core.speech.local.merge import assign_speakers
@@ -75,6 +75,17 @@ def decode_audio(source, target):
                     '-c:a', 'pcm_s16le', str(target)], check=True, capture_output=True)
 
 
+def _chosen_by_user(options):
+    return ((options or {}).get('provider_options') or {}).get('local') or {}
+
+
+def cache_settings(chosen, options, diarizer):
+    """The settings that decide the result. A batch size picked for the free memory is not one of them."""
+    keys = DIARIZERS[diarizer][3]
+    return {key: chosen[key] for key in keys
+            if key in chosen and (key not in guard.BATCH_KEYS or key in _chosen_by_user(options))}
+
+
 def _worker_result(audio, chosen, options):
     name, script, _, keys = DIARIZERS[chosen['diarizer']]
     record = runtime.ready(name)
@@ -83,6 +94,7 @@ def _worker_result(audio, chosen, options):
         request.update(checkpoint=NEMOTRON_CHECKPOINT, revision=NEMOTRON_REVISION)
     else:
         request['model'] = record['model']
+        request['fixed_batches'] = [key for key in guard.BATCH_KEYS if key in _chosen_by_user(options)]
     with tempfile.TemporaryDirectory(prefix='scribe-diarize-') as temporary:
         decoded = Path(temporary) / 'audio.wav'
         decode_audio(Path(audio), decoded)
@@ -96,9 +108,9 @@ def diarize(audio, options=None, cache_dir=None, refresh=False):
     if chosen['diarizer'] == 'nemotron-3':
         print('[WARN] nemotron-3 separates at most 8 speakers and merges any others into these; choose it only for '
               'recordings known to have few.', flush=True)
-    name, _, revision, keys = DIARIZERS[chosen['diarizer']]
+    name, _, revision, _ = DIARIZERS[chosen['diarizer']]
     identity = {'audio_sha256': file_sha(audio), 'diarizer': chosen['diarizer'], 'revision': revision,
-                'settings': {key: chosen[key] for key in keys if key in chosen},
+                'settings': cache_settings(chosen, options, chosen['diarizer']),
                 'runtime': runtime.result_fingerprint(name)}
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     folder = Path(cache_dir) if cache_dir else Path(load_settings()['paths']['transcript']) / '.diarization-cache'

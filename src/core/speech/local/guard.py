@@ -16,6 +16,12 @@ import time
 # 4.3 GB, Nemotron 3 2.0 and 3.5 GB). It grows with length, so it is read as a line through those two points:
 # (bytes at zero length, bytes per second). Keyed by the runtime name.
 NEED = {'diarize': (2.03e9, 1.7e9 / (96 * 60)), 'diarize-nemotron-3': (1.5e9, 1.5e9 / (96 * 60))}
+# community-1 only. Measured on MPS at segmentation step 0.1: batch 8, 32 and 64 took 2.5, 5.3 and 8.3 GB for 28x,
+# 33x and 31x real time, about 0.1 GB per step of the batch size. So no run starts above 8 on its own, and a
+# smaller one buys little: 8 to 1 is an estimated 0.7 GB.
+BATCH_KEYS = ('segmentation_batch_size', 'embedding_batch_size')
+BATCHES = (8, 4, 2, 1)
+PER_BATCH = 0.1e9
 HEADROOM = 1e9                  # left for everything else on the machine
 GPU_HEADROOM = 2e9              # above the whole measured peak, of which the GPU holds only a part
 # kern.memorystatus_vm_pressure_level: 1 normal, 2 warning, 4 critical.
@@ -57,22 +63,32 @@ def available_bytes():
     return None if found is None else found[2] * found[1] / 100
 
 
-def need_bytes(name, seconds):
+def need_bytes(name, seconds, batch=BATCHES[0]):
     base, per_second = NEED[name]
-    return base + per_second * seconds
+    return base + per_second * seconds + (batch - BATCHES[0]) * PER_BATCH
 
 
-def gpu_limit_bytes(name, seconds):
-    return int(need_bytes(name, seconds) + GPU_HEADROOM)
+def gpu_limit_bytes(name, seconds, batch=BATCHES[0]):
+    return int(need_bytes(name, seconds, batch) + GPU_HEADROOM)
 
 
-def memory_problem(name, seconds):
+def start_batch(name, seconds, fixed):
+    """(largest of BATCHES that fits beside the sizes the user fixed, None), or (None, why nothing does)."""
+    problem = None
+    for batch in BATCHES:
+        problem = memory_problem(name, seconds, max([batch, *fixed]))
+        if problem is None:
+            return batch, None
+    return None, problem
+
+
+def memory_problem(name, seconds, batch=BATCHES[0]):
     """Why the diarizer must not start now, or None."""
     level = pressure_level()
     if level is not None and level >= START_BELOW:
         return (f'This machine is under memory pressure (level {level}: 2 warning, 4 critical); '
                 'local diarization was not started')
-    available, need = available_bytes(), need_bytes(name, seconds) + HEADROOM
+    available, need = available_bytes(), need_bytes(name, seconds, batch) + HEADROOM
     if available is not None and available < need:
         return (f'Not enough memory for local diarization: {available / 1e9:.1f} GB available, '
                 f'{need / 1e9:.1f} GB needed for {seconds / 60:.0f} minutes of audio')
