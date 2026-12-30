@@ -25,7 +25,7 @@ MAN={('real',0,'OpenAI'):(9,5,'left'),('ko',0,'OpenAI'):(9,5,'left'),('full',0,'
 ('en',1,'Gemini'):(0,-24,'center'),('en',1,'Daglo'):(10,8,'left')}
 titles=['전사만','화자 분리만','전사 + 화자 분리']
 yl={'en':['단어 오류율 (%)','화자가 틀린 단어 (%)','화자 포함 단어 오류율 (%)'],'ko':['글자 오류율 (%)','화자가 틀린 단어 (%)','화자 포함 글자 오류율 (%)']};yl['full']=yl['en'];yl['real']=yl['ko']
-rn={'real':'실제 한국어 회의, 2시간 8분, 33명 (국회 국토교통위 2026-11-12)','en':'영어 회의 4건, 7분씩','full':'영어 회의 1건 전체, 36분 (Gemini 미측정)','ko':'한국어 합성 음성 3건, 4-8분 (로컬 전사 미측정)'}
+rn={'real':'실제 한국어 회의, 2시간 8분, 33명 (국회 국토교통위 2026-11-12)','en':'영어 회의 4건, 7분씩','full':'영어 회의 1건 전체, 36분 (Gemini 미측정)','ko':'낭독을 이어 붙인 한국어 음성 3건, 4-8분 (로컬 전사 미측정)'}
 for i,k in enumerate(('real','en','full','ko')):
     for j in range(3):
         a=ax[i][j];p=rows[k][j];a.set_xscale('log');a.set_xlim(.8,4500)
@@ -73,7 +73,7 @@ fig.suptitle('녹음 1시간당 비용과 오류율: 왼쪽 아래일수록 좋�
 h=[plt.Line2D([],[],marker=MK[c],color='none',markerfacecolor=COL[c],markersize=10,label=l) for c,l in (('api','API 단독'),('mix','API 전사 + 로컬 화자 분리'),('local','로컬'))]+[plt.Line2D([],[],color='#666666',ls='--',label='Pareto 경계 (굵은 이름이 경계 위)   ·   +N: Nemotron 3, +P: pyannote (로컬 화자 분리)')]
 fig.legend(handles=h,loc='upper left',bbox_to_anchor=(.055,.973),ncol=4,frameon=False,fontsize=12)
 fig.text(.06,.012,'로컬 비용 = 맥 클라우드 임대료(시간당 $1, 가로 막대는 $0.57-$1.97) ÷ 처리 속도. 꽉 채워 쓴다고 본 값이며 작업을 비우고 되돌리는 비용과 최소 이용 시간은 뺌.\n'
- 'API는 공시 단가($1 = 1,333원). 화자 분리만 따로 파는 API가 없어 전체 요금을 적용. 로컬 화자 분리의 오류는 API들이 전사한 단어에 붙여 잰 평균. 조건당 1회 측정.\n'
+ 'API는 공시 단가($1 = 1,333원). 화자 분리만 따로 파는 API가 없어 전체 요금을 적용. 로컬 화자 분리의 오류는 여러 전사 결과에 붙여 잰 평균(실제 회의는 8종). 조건당 1회 측정.\n'
  '실제 회의의 정답은 국회 자막과 회의록(말을 다듬은 글)이라 오류율이 전체적으로 높게 나옴. Nano는 한 번에 넣으면 실패해 5분 조각으로 전사.\n'
  'OpenAI는 gpt-transcribe(측정 당시 scr의 기본 모델)를 scr처럼 30초씩 잘라 보낸 결과. 화자와 단어 시각을 주지 않아 전사만 비교.',fontsize=11,color='#666666',va='bottom',linespacing=1.6)
 fig.subplots_adjust(left=.06,right=.985,top=.915,bottom=.098,hspace=.24,wspace=.17)
