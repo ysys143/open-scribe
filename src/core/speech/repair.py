@@ -44,7 +44,11 @@ def main(argv):
     text=assemble(raws,row['engine'],adapter,True,True,contract.get('chunk_seconds',30))
     base=Config.TRANSCRIPT_PATH/f'{sanitize_filename(row["title"])}_job{args.job}_diarized';target=Path(str(base)+'.txt')
     target.parent.mkdir(parents=True,exist_ok=True);target.write_text(str(text),encoding='utf-8');save_context(str(base)+'_diarization.json',text)
-    write_json(str(base)+'_asr_status.json',{'text_sha256':digest(text),'issues':text.asr_issues,'cache_path':str(cache),'summary_regenerated':False})
+    record={'text_sha256':digest(text),'issues':text.asr_issues,'cache_path':str(cache),'summary_regenerated':False}
+    # Without it a later --translate-to would think this transcript has no translation.
+    target_language=contract.get('options',{}).get('translation_target')
+    if target_language:record['translation_target']=target_language
+    write_json(str(base)+'_asr_status.json',record)
     overall='partial' if text.asr_issues or not row['summary_completed'] else 'completed'
     with sqlite3.connect(Config.DB_PATH) as c:
         updated=c.execute('UPDATE transcription_jobs SET transcript_path=?,status=? WHERE id=? AND status=? AND transcript_path IS ?',(str(target),overall,args.job,row['status'],row['transcript_path']))

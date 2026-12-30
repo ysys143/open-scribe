@@ -140,7 +140,8 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         # A longer wait must still find the pending job, so it is not part of the cache identity.
         identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
     cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'})
-    if provider=='soniox':adapter=SonioxAdapter(cache.root/'pending.json',refresh)
+    if provider=='soniox':
+        adapter=SonioxAdapter(cache.root/'pending.json');adapter.tidy(cache.root/'0.json')
     else:adapter=adapter_for(provider)
     print('Single request; transcript streaming disabled. ASR progress: '+str(cache.root),flush=True)
     if cache.has(0) and not refresh:raw=cache.read(0)

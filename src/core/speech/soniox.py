@@ -1,4 +1,5 @@
 """Soniox asynchronous file transcription: upload, create, poll, fetch tokens, delete."""
+import hashlib
 import json
 from pathlib import Path
 import time
@@ -15,17 +16,16 @@ READ_BACKOFF=(2,5)
 
 
 class SonioxAdapter(SpeechAdapter):
-    """`state` keeps the remote job id so an interrupted run resumes instead of paying twice."""
-    def __init__(self,state=None,refresh=False):
+    """`state` keeps the remote ids so an interrupted run resumes instead of paying twice."""
+    def __init__(self,state=None):
         self.state=Path(state) if state else None
-        self.refresh=refresh
         self.remote={}
 
     def normalize(self,data):
         tokens=data.get('tokens') if isinstance(data,dict) else None
         if isinstance(tokens,list):
             def seconds(value):return value/1000 if isinstance(value,(int,float)) else None
-            tokens=[t for t in tokens if isinstance(t,dict)]
+            tokens=[{**t,'text':t['text'] if isinstance(t.get('text'),str) else ''} for t in tokens if isinstance(t,dict)]
             source=[t for t in tokens if t.get('translation_status')!='translation']
             # Tokens are subword pieces carrying their own spaces: join them verbatim.
             data={**data,'tokens':tokens,'verbatim_spacing':True,'words':[
@@ -69,21 +69,59 @@ class SonioxAdapter(SpeechAdapter):
             print(f'[retry] soniox read failed ({reason}); retry in {READ_BACKOFF[attempt]}s',flush=True)
             time.sleep(READ_BACKOFF[attempt])
         if response.status_code==404:
-            self._forget()
+            self._discard(client,self.remote);self._forget()
             raise ASRResponseError('Soniox transcription no longer exists; run the same command again to start over')
         if response.status_code>=400:raise ASRResponseError(f'Soniox read HTTP {response.status_code}; not retried')
         try:return response.json()
         except ValueError:raise ASRResponseError('Soniox returned an unreadable response; run again to resume') from None
 
     def _delete(self,client,remote):
-        # Transcription first: its file must outlive a running job.
+        """Try both deletions, transcription first; return the ids still on the server."""
+        left={}
         for kind,key in (('transcriptions','transcription_id'),('files','file_id')):
             if not remote.get(key):continue
             try:
                 status=client.delete(f'{BASE_URL}/{kind}/{remote[key]}').status_code
                 failed=status>=400 and status!=404
             except httpx.HTTPError:failed=True
-            if failed:print(f'[warn] soniox {kind}/{remote[key]} was not deleted; delete it in the Soniox console',flush=True)
+            if failed:left[key]=remote[key]
+        return left
+
+    def _undeleted(self):
+        # Shared by every recording, so any later Soniox run can finish the job.
+        return self.state.parent.parent/'soniox-undeleted' if self.state else None
+
+    def _discard(self,client,remote):
+        """Delete what can be deleted now and remember the rest: Soniox refuses a job it is still processing."""
+        left=self._delete(client,remote)
+        if not left:return
+        folder=self._undeleted()
+        if folder:
+            name=hashlib.sha256(json.dumps(left,sort_keys=True).encode()).hexdigest()
+            write_json(folder/(name+'.json'),left)
+        ids=', '.join(f'{key} {value}' for key,value in left.items())
+        print(f'[warn] soniox did not delete {ids}; it is tried again on the next Soniox run',flush=True)
+
+    def _retry_deletions(self,client,paths):
+        for path in paths:
+            try:remote=json.loads(path.read_text(encoding='utf-8'))
+            except (OSError,ValueError):continue
+            left=self._delete(client,remote)
+            if left:write_json(path,left)
+            else:path.unlink(missing_ok=True)
+
+    def tidy(self,result):
+        """Retry failed deletions, and remove the remote copy of a job whose result is already in `result`."""
+        # The result is written after its job was recorded; an older result belongs to an earlier run.
+        stored=bool(self.state and self.state.is_file() and result.is_file()
+                    and result.stat().st_mtime_ns>=self.state.stat().st_mtime_ns)
+        folder=self._undeleted()
+        waiting=sorted(folder.glob('*.json')) if folder and folder.is_dir() else []
+        if not (stored or waiting) or not credential('soniox'):return
+        with self._client(30) as client:
+            self._retry_deletions(client,waiting)
+            if stored:
+                self._discard(client,self._pending());self._forget()
 
     def _forget(self):
         if self.state:self.state.unlink(missing_ok=True)
@@ -96,19 +134,18 @@ class SonioxAdapter(SpeechAdapter):
         timeout=options.get('request_timeout_seconds',1800)
         with self._client(timeout) as client:
             remote=self._pending()
-            if remote and self.refresh:
-                self._delete(client,remote);self._forget();remote={}
-            if remote:print('Resuming Soniox transcription '+remote['transcription_id'],flush=True)
-            else:remote=self._submit(client,path,model,options,diarize)
+            if remote.get('transcription_id'):print('Resuming Soniox transcription '+remote['transcription_id'],flush=True)
+            else:remote=self._submit(client,path,model,options,diarize,remote.get('file_id'))
             self.remote=remote
             transcription='/transcriptions/'+remote['transcription_id']
             started=time.monotonic();reported=None
             while True:
                 job=self._get(client,transcription)
+                if not isinstance(job,dict):raise ASRResponseError('Soniox returned an unreadable status; run again to resume')
                 status=job.get('status')
                 if status=='completed':break
                 if status=='error':
-                    self._delete(client,remote);self._forget()
+                    self._discard(client,remote);self._forget()
                     raise ASRResponseError(f'Soniox transcription failed: {job.get("error_type")}: {job.get("error_message")}')
                 elapsed=int(time.monotonic()-started)
                 if elapsed>=timeout:
@@ -116,11 +153,18 @@ class SonioxAdapter(SpeechAdapter):
                 if reported is None or elapsed-reported>=15:
                     reported=elapsed;print(f'Soniox {status}: {elapsed}s',flush=True)
                 time.sleep(POLL_SECONDS)
-            return self._get(client,transcription+'/transcript')
+            transcript=self._get(client,transcription+'/transcript')
+            # Nothing is stored or deleted for a transcript that cannot be read.
+            if not isinstance(transcript,dict) or not isinstance(transcript.get('tokens'),list):
+                raise ASRResponseError('Soniox returned an unreadable transcript; run again to resume')
+            return transcript
 
-    def _submit(self,client,path,model,options,diarize):
-        with path.open('rb') as audio:
-            file_id=self._post(client,'/files','upload',files={'file':(path.name,UploadProgress(audio,path.stat().st_size))})
+    def _submit(self,client,path,model,options,diarize,file_id=None):
+        if not file_id:
+            with path.open('rb') as audio:
+                file_id=self._post(client,'/files','upload',files={'file':(path.name,UploadProgress(audio,path.stat().st_size))})
+            # Recorded at once: a run stopped here neither strands the upload nor sends it twice.
+            if self.state:write_json(self.state,{'file_id':file_id})
         body={'model':model.split('/',1)[1],'file_id':file_id,'enable_speaker_diarization':bool(diarize),
               'enable_language_identification':True}
         if options.get('language'):body['language_hints']=[options['language'].lower()]
@@ -128,7 +172,7 @@ class SonioxAdapter(SpeechAdapter):
             body['translation']={'type':'one_way','target_language':options['translation_target']}
         try:transcription_id=self._post(client,'/transcriptions','create',json=body)
         except ASRResponseError:
-            self._delete(client,{'file_id':file_id});raise
+            self._discard(client,{'file_id':file_id});self._forget();raise
         remote={'file_id':file_id,'transcription_id':transcription_id}
         if self.state:write_json(self.state,remote)
         return remote
@@ -136,6 +180,5 @@ class SonioxAdapter(SpeechAdapter):
     def finish(self):
         """Call only after the transcript is stored locally."""
         if not self.remote:return
-        try:
-            with self._client(30) as client:self._delete(client,self.remote)
-        finally:self._forget()
+        with self._client(30) as client:self._discard(client,self.remote)
+        self._forget()

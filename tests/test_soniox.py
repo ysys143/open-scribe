@@ -129,6 +129,83 @@ class SonioxTests(unittest.TestCase):
         self.assertIn('chunk0/1: 안녕하세요.',result)
 
 
+def intercept(server,matches,answer,times=1):
+    """Answer the first `times` matching requests differently; everything else reaches the server."""
+    left=[times]
+    def handle(request):
+        if left[0] and matches(request.method,request.url.path):
+            left[0]-=1;return answer()
+        return server(request)
+    return handle
+
+
+def stop():raise KeyboardInterrupt
+
+
+class RemoteCleanupTests(unittest.TestCase):
+    run_request=SonioxTests.run_request
+
+    def test_forced_run_that_stopped_is_resumed_not_paid_again(self):
+        server=Server(['completed',503,503,503,'completed'])
+        with tempfile.TemporaryDirectory() as d:
+            self.run_request(server,d)
+            with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(server,d,refresh=True)
+            self.run_request(server,d,refresh=True)
+        self.assertEqual((server.calls.count('POST /files'),server.calls.count('POST /transcriptions')),(2,2))
+
+    def test_copy_left_after_the_result_was_stored_is_removed(self):
+        server=Server()
+        with tempfile.TemporaryDirectory() as d:
+            with patch.object(soniox.SonioxAdapter,'finish',side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):self.run_request(server,d)
+            self.assertNotIn('DELETE /files/f1',server.calls)
+            self.run_request(server,d)
+        self.assertEqual(server.calls.count('POST /files'),1)
+        self.assertEqual(server.calls[-2:],['DELETE /transcriptions/t1','DELETE /files/f1'])
+
+    def test_stop_during_create_does_not_upload_twice(self):
+        server=Server()
+        handler=intercept(server,lambda m,p:p.endswith('/transcriptions'),stop)
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(KeyboardInterrupt):self.run_request(handler,d)
+            self.run_request(handler,d)
+        self.assertEqual(server.calls.count('POST /files'),1)
+
+    def test_refused_deletion_is_tried_again_later(self):
+        server=Server()
+        handler=intercept(server,lambda m,p:m=='DELETE' and '/transcriptions/' in p,lambda:httpx.Response(409))
+        with tempfile.TemporaryDirectory() as d:
+            self.run_request(handler,d)
+            self.assertIn('DELETE /files/f1',server.calls)  # the recording goes even when the job cannot
+            self.assertNotIn('DELETE /transcriptions/t1',server.calls)
+            self.run_request(handler,d)
+            self.assertIn('DELETE /transcriptions/t1',server.calls)
+            self.assertEqual(list((Path(d)/'out/.asr-cache/soniox-undeleted').glob('*.json')),[])
+
+    def test_missing_job_also_removes_the_upload(self):
+        server=Server([404])
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ASRResponseError,'no longer exists'):self.run_request(server,d)
+        self.assertIn('DELETE /files/f1',server.calls)
+
+    def test_unreadable_responses_keep_the_remote_job(self):
+        for path,body in (('/transcriptions/t1',['not','an','object']),('/transcript',{'error':'x'})):
+            with self.subTest(path),tempfile.TemporaryDirectory() as d:
+                server=Server(['completed','completed'])
+                handler=intercept(server,lambda m,p:m=='GET' and p.endswith(path),lambda:httpx.Response(200,json=body))
+                with self.assertRaisesRegex(ASRResponseError,'resume'):self.run_request(handler,d)
+                self.assertFalse(any(c.startswith('DELETE') for c in server.calls))
+                self.assertIn('화자 1',self.run_request(handler,d))
+                self.assertEqual(server.calls.count('POST /transcriptions'),1)
+
+    def test_token_without_text_is_skipped(self):
+        server=Server()
+        body={**TRANSCRIPT,'tokens':[{'text':None,'speaker':'1'}]+TRANSCRIPT['tokens']}
+        handler=intercept(server,lambda m,p:p.endswith('/transcript'),lambda:httpx.Response(200,json=body))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIn('화자 1: 안녕하세요.',self.run_request(handler,d))
+
+
 def said(text,speaker,status,start=None):
     result={'text':text,'speaker':speaker,'translation_status':status}
     if start is not None:result.update(start_ms=start,end_ms=start+100)
@@ -242,4 +319,6 @@ class TranslationCliTests(unittest.TestCase):
                 self.assertEqual(repair.main(['1']),0)
             replayed=next(config.TRANSCRIPT_PATH.glob('*_job1_diarized.txt')).read_text(encoding='utf-8')
             self.assertEqual(replayed,'[00:00] chunk0/1: Hi.\n  → 안녕.')
+            record=json.loads(next(config.TRANSCRIPT_PATH.glob('*_job1_diarized_asr_status.json')).read_text(encoding='utf-8'))
+            self.assertEqual(record.get('translation_target'),'ko')
         self.assertEqual(len(creates),2)
