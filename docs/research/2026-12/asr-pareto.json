@@ -76,6 +76,14 @@
      "high": 204.075,
      "error_percent": 12.833,
      "kind": "local"
+    },
+    {
+     "name": "OpenAI (기본값)",
+     "krw_per_hour": 359.91,
+     "low": 359.91,
+     "high": 359.91,
+     "error_percent": 12.075,
+     "kind": "api"
     }
    ],
    [
@@ -220,6 +228,14 @@
      "high": 47.166,
      "error_percent": 20.554,
      "kind": "local"
+    },
+    {
+     "name": "OpenAI (기본값)",
+     "krw_per_hour": 359.91,
+     "low": 359.91,
+     "high": 359.91,
+     "error_percent": 25.85,
+     "kind": "api"
     }
    ],
    [
@@ -380,6 +396,14 @@
      "high": 170.873,
      "error_percent": 39.151,
      "kind": "local"
+    },
+    {
+     "name": "OpenAI (기본값)",
+     "krw_per_hour": 359.91,
+     "low": 359.91,
+     "high": 359.91,
+     "error_percent": 36.059,
+     "kind": "api"
     }
    ],
    [
@@ -515,6 +539,14 @@
      "low": 660.0,
      "high": 660.0,
      "error_percent": 6.229,
+     "kind": "api"
+    },
+    {
+     "name": "OpenAI (기본값)",
+     "krw_per_hour": 359.91,
+     "low": 359.91,
+     "high": 359.91,
+     "error_percent": 7.127,
      "kind": "api"
     }
    ],
