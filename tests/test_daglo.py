@@ -301,6 +301,18 @@ class MissingWordTests(Case):
         self.assertEqual([i['code'] for i in result.asr_issues],['word_annotations_mismatch'])
 
 
+class AvailabilityTests(unittest.TestCase):
+    def test_a_provider_chosen_for_another_model_does_not_block_the_engine(self):
+        from src.core.speech.transcribers import modern
+        for preferred in ('elevenlabs','soniox','daglo','gemini','auto'):
+            for model in (MODEL,'google/gemini-transcribe-1'):
+                with self.subTest(preferred=preferred,model=model),\
+                     patch.object(modern,'stage',return_value={'provider':preferred,'options':{}}),\
+                     patch.object(modern,'credential',return_value=TOKEN) as asked:
+                    self.assertTrue(modern.ModernTranscriber(type('Config',(),{}),model).is_available())
+                    asked.assert_called_with('daglo' if model==MODEL else 'gemini')
+
+
 class LimitTests(Case):
     def test_four_hours_and_two_gigabytes_are_refused_before_anything_is_sent(self):
         self.fails('4 hour',duration=4*3600+1)
