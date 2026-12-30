@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `daglo/stt-async` (Daglo async file API, `providers.daglo.api_key_file` / `DAGLO_API_KEY`): whole file up to 4 hours and 2 GB, word times and speakers, `--language` (Korean when not given). Daglo has no delete endpoint and documents no retention period; a notice says so before the first upload. An interrupted run resumes by request id, an upload with an unknown outcome is not resent, and turning speakers off or separating them locally (`provider_options.daglo.diarizer: "local"`) reuses the saved response.
 - Add optional on-device engines for Apple Silicon: `local/whisper-large-v3-turbo` (MLX), `local/tinyasr`, `local/apple-speech`, `local/cohere-transcribe-2` and `local/cohere-transcribe-2-nano`, with local speaker diarization on the shared transcript layout. Prepare each with `scr local setup NAME`; nothing is installed or downloaded during a transcription. New `--language` flag for local engines. Measurements: `docs/local-engines.md`.
 - Local speaker diarization: Nemotron 3 Diarization by default (`scr local setup diarize`, no ASR model needed; at most eight speakers, reported when all channels are in use), pyannote community-1 selectable with `provider_options.local.diarizer` for more speakers or a speaker-count hint. Results are saved per audio and settings.
 - Local engines: Whisper detects the language piece by piece and warns when it is mixed or unsure; workers are time-limited and stop with their parent; hosted engines never receive or re-bill `provider_options.local`; downloads are checked against hashes.

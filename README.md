@@ -10,6 +10,7 @@ scr "/path/to/audio.wav" --no-summary
 scr "URL" --engine elevenlabs/scribe-v2 --timestamp --srt
 scr "/path/to/meeting.m4a" --engine soniox/stt-async-v6   # 화자 분리
 scr "/path/to/meeting.m4a" --engine soniox/stt-async-v6 --translate-to ko   # 화자 분리 + 번역
+scr "/path/to/meeting.m4a" --engine daglo/stt-async   # 화자 분리(한국어 서비스). 올린 녹음은 삭제할 수 없음
 ```
 
 기존과 같이 영상 제목을 표시하고 전사 본문을 출력하며 제목 기반 TXT·요약 파일을 만듭니다.
@@ -190,7 +191,7 @@ partial로 남습니다. 모든 청크가 비거나 응답 형식이 잘못됐�
 `scr models`는 화자 분리 지원·미지원·미확인을 구분합니다. Scribe v2는 기본적으로 ElevenLabs
 직접 API에 전체 파일을 한 번 전송하며 중간 본문 스트리밍을 강제로 끕니다. 업로드 전송량과
 응답 대기 시간만 표시합니다. 서버 전사 진행률은 추정하지 않습니다.
-`stages.asr.provider`로 auto/elevenlabs/soniox/openrouter/openai를 고릅니다. ElevenLabs 인증은
+`stages.asr.provider`로 auto/elevenlabs/soniox/daglo/openrouter/openai를 고릅니다. ElevenLabs 인증은
 `providers.elevenlabs.api_key_file`과 `ELEVENLABS_API_KEY` 변수 참조를 사용합니다.
 `options.diarize`는 true/false/null(null은 모델 기본값: 지원 모델은 켜고 나머지는 끔), `request_timeout_seconds`는 기본 1800초입니다.
 기존 ElevenLabs provider_options는 읽기 호환되며 상충하는 diarize 설정은 오류로 처리합니다.
@@ -210,6 +211,23 @@ Soniox가 거절한 삭제(처리 중인 전사)는 다음 Soniox 실행에서 �
 번역은 `--translate-to ko`(두 글자 언어 코드) 또는 `stages.asr.options.translation_target`으로 켭니다.
 Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄로 붙습니다. 저장된 전사에 그 언어의 번역이 없는데
 `--translate-to`를 주면 다시 전사합니다(유료). `--translate`(LLM 번역 파일)와는 별개라 둘을 함께 쓸 필요는 없습니다.
+
+### Daglo
+
+`daglo/stt-async`는 Daglo 비동기 API로 전체 파일(최대 4시간, 2 GB)을 전사하고 화자를 분리합니다.
+`providers.daglo.api_key_file`과 `DAGLO_API_KEY` 변수 참조를 사용합니다. 분당 10원(부가세 별도)입니다.
+
+**Daglo에 올린 녹음과 전사 결과는 삭제할 수 없습니다.** API에 삭제 요청이 없고 보관 기간이 문서에 없습니다.
+지워야 할 수 있는 녹음은 보내지 마세요. 전사 폴더마다 첫 업로드 전에 한 번 알리며, 묻거나 멈추지 않습니다.
+
+- 언어: `--language` 또는 `stages.asr.options.language`(두 글자). 지정하지 않으면 `ko-KR`을 보냅니다. 영어 녹음은
+  `--language en`을 주세요. 지원: ko, en, ja, zh, de, fr, es, it, nl, sv, hi, ru, vi, th, id, fa, cs.
+- 화자: 기본으로 켭니다. `stages.asr.options.diarize: false`로 끄거나, `provider_options.daglo.diarizer: "local"`로
+  이 기기에서 나눕니다(`scr local setup diarize` 필요). Daglo 화자를 받은 녹음은 끔·로컬로 바꿔도 다시 보내지
+  않습니다. 화자 없이 받은 녹음에 Daglo 화자를 받으려면 `--force`로 다시 보냅니다(과금).
+- 지원하지 않는 파일 형식은 FLAC으로 바꿔 보냅니다.
+- 중간에 끊기면 같은 명령이 같은 요청(rid)을 이어받습니다. 올리기 결과를 알 수 없으면 다시 보내지 않으며,
+  과금됐을 수 있다고 알립니다. 버리고 다시 보내려면 `--discard-pending`을 씁니다(저장된 결과가 있으면 `--force`도 함께).
 
 ### Gemini
 
