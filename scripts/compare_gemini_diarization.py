@@ -164,7 +164,7 @@ def prepare_long(out,bench,ami_text,zeroth):
 
 # Requests (billed) ------------------------------------------------------------------------------
 
-def gemini(out,cap):
+def gemini(out,cap,conditions=('A','B')):
     if not os.getenv('GEMINI_API_KEY'):raise SystemExit('GEMINI_API_KEY is not set for this process')
     work=out/'gemini';work.mkdir(exist_ok=True)
     settings=work/'settings.json'
@@ -176,7 +176,7 @@ def gemini(out,cap):
     ledger=json.loads(ledger_path.read_text()) if ledger_path.is_file() else []
     config=type('Config',(),{'TRANSCRIPT_PATH':work/'transcripts'})
     for clip in json.loads((out/'manifest.json').read_text())['clips']:
-        for condition,diarize in (('A',True),('B',False)):
+        for condition,diarize in [(c,c=='A') for c in conditions]:      # A asks for speakers, B does not
             target=work/condition/(clip['clip']+'.json')
             if target.is_file():continue
             usd=clip['seconds']/60*PRICE_PER_MINUTE;total=sum(e['usd'] for e in ledger)
@@ -633,13 +633,13 @@ def main():
     parser.add_argument('action',choices=('prepare','prepare-long','gemini','soniox','daglo','score'))
     parser.add_argument('out',type=Path)
     parser.add_argument('--bench',type=Path);parser.add_argument('--ami-text',type=Path);parser.add_argument('--zeroth',type=Path)
-    parser.add_argument('--alt-ref',type=Path);parser.add_argument('--cap',type=float,help='USD for gemini and soniox, KRW for daglo');parser.add_argument('--dry-run',action='store_true');parser.add_argument('--merge',type=Path)
+    parser.add_argument('--alt-ref',type=Path);parser.add_argument('--cap',type=float,help='USD for gemini and soniox, KRW for daglo');parser.add_argument('--dry-run',action='store_true');parser.add_argument('--conditions',nargs='+',choices=('A','B'),default=['A','B'],help='gemini only');parser.add_argument('--merge',type=Path)
     args=parser.parse_args()
     if args.action=='prepare':prepare(args.out,args.bench,args.ami_text,args.zeroth)
     elif args.action=='prepare-long':prepare_long(args.out,args.bench,args.ami_text,args.zeroth)
     elif args.action=='soniox':soniox(args.out,0.40 if args.cap is None else args.cap)
     elif args.action=='daglo':daglo(args.out,3000 if args.cap is None else args.cap,args.dry_run)
-    elif args.action=='gemini':gemini(args.out,0.35 if args.cap is None else args.cap)
+    elif args.action=='gemini':gemini(args.out,0.35 if args.cap is None else args.cap,args.conditions)
     else:score(args.out,args.merge,args.alt_ref)
 
 
