@@ -137,13 +137,13 @@ def warn_waiting(job,waiting):
         print(f'{head} 응답은 이미 저장돼 있습니다. 다시 보내지 않고 만들려면 scr repair {job["id"]} 를 실행하세요.')
     elif pending.get('failed'):
         print(f'{head} 서비스가 이 파일을 거절했습니다({pending["failed"]}). 파일을 고치거나, 같은 파일을 다시 보내려면 '
-              f'--force --discard-pending{language}을 붙이세요 (다시 과금됩니다).')
+              f'--force --discard-pending{language} 옵션을 붙이세요 (다시 과금됩니다).')
     elif request:
-        print(f'{head} 결과를 받으려면 같은 명령에 --force{language}를 붙이세요 (같은 설정이면 다시 보내지 않고 이어받습니다).')
+        print(f'{head} 결과를 받으려면 같은 명령에 --force{language} 옵션을 붙이세요 (같은 설정이면 다시 보내지 않고 이어받습니다).')
     elif pending.get('file_id'):
         print(f'{head} 업로드까지만 기록돼 있습니다. 같은 명령에 --force를 붙이면 그 업로드로 이어갑니다.')
     else:
-        print(f'{head} 결과를 알 수 없으며 과금됐을 수 있습니다. 다시 보내려면 --force --discard-pending{language}을 붙이세요.')
+        print(f'{head} 결과를 알 수 없으며 과금됐을 수 있습니다. 다시 보내려면 --force --discard-pending{language} 옵션을 붙이세요.')
 
 
 def back_up(paths):
