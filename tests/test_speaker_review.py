@@ -84,4 +84,16 @@ class MixTests(unittest.TestCase):
         self.assertEqual(gemini.cache_identity(gemini.FILE_MODEL,options,True,60),
                          gemini.cache_identity(gemini.FILE_MODEL,{},True,60))
 
+
+class OverlapTests(unittest.TestCase):
+    def test_the_marker_never_lands_in_a_translation_line(self):
+        text='[00:00] 화자 1: 좋아요 OK.\n  → Good, (화자 2: yes) sure OK.\n[00:05] 화자 2: yes sure.'
+        first=text.index('화자 1');inner=text.index('화자 2');last=text.rindex('화자 2')
+        spans=[{'start':a,'end':a+4,'label':'x'} for a in (first,inner,last)]
+        words=[{'text':w,'start':a,'end':b} for w,a,b in (('좋아요',0,.4),(' OK.',.4,.9),(' yes',5,5.4),(' sure.',5.4,8))]
+        marked,moved=mark(text,spans,words,[{'start':5,'end':7.5,'speakers':['a','b']}])
+        self.assertIn('화자 2: [겹침] yes sure.',marked)
+        self.assertIn('  → Good, (화자 2: yes) sure OK.\n',marked)
+        self.assertEqual([marked[s['start']:s['end']] for s in moved],[text[s['start']:s['end']] for s in spans])
+
 if __name__=='__main__':unittest.main()
