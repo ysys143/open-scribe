@@ -136,4 +136,28 @@ class SavedResultTests(unittest.TestCase):
                 with self.assertRaises(runtime.LocalRuntimeError):diarization.diarize(audio,{},cache_dir=folder)
                 self.assertEqual(diarization.diarize(audio,{},cache_dir=folder)['turns'],[])
 
+
+class OrphanTests(Case):
+    PARENT='''import sys;sys.path.insert(0,sys.argv[1])
+from src.core.speech.local import runtime,guard
+guard._sysctl=lambda:(1,90,64*2**30)
+runtime.run_worker("diarize",[sys.executable,sys.argv[2]],{"audio":"x"},60)'''
+
+    def test_a_worker_left_by_a_killed_parent_keeps_the_lock(self):
+        marker=self.root/'pid';script=self.root/'sleep.py'
+        script.write_text(f'import os,time;open({str(marker)!r},"w").write(str(os.getpid()));time.sleep(30)')
+        root=str(Path(__file__).resolve().parents[1])
+        parent=subprocess.Popen([sys.executable,'-c',self.PARENT,root,str(script)],stdout=subprocess.DEVNULL)
+        self.addCleanup(parent.wait);self.addCleanup(parent.kill)
+        for _ in range(200):
+            if marker.is_file() and marker.read_text():break
+            time.sleep(.05)
+        worker=int(marker.read_text())
+        parent.kill();parent.wait()
+        try:
+            with patch.object(guard,'LOCK_WAIT_SECONDS',0.3),guard.one_at_a_time(runtime.root()) as held:
+                self.assertFalse(held)
+        finally:os.kill(worker,signal.SIGKILL)
+        with patch.object(guard,'LOCK_WAIT_SECONDS',5),guard.one_at_a_time(runtime.root()) as held:self.assertTrue(held)
+
 if __name__=='__main__':unittest.main()

@@ -97,9 +97,10 @@ def memory_problem(name, seconds, batch=BATCHES[0]):
 
 @contextlib.contextmanager
 def one_at_a_time(folder):
-    """True while holding the lock of this local runtime root; False when the wait ran out.
+    """While holding the lock of this local runtime root: its descriptor; False when the wait ran out.
 
-    flock is given back by the kernel when its holder dies, so a dead process never blocks.
+    A worker that inherits the descriptor holds the lock too, so one left behind by a killed parent is not run
+    over. flock is given back by the kernel when its last holder dies, so a dead process never blocks.
     """
     try:
         import fcntl
@@ -122,4 +123,4 @@ def one_at_a_time(folder):
                     waiting = True
                     print(f'Waiting for another local diarization to finish (at most {LOCK_WAIT_SECONDS}s)', flush=True)
                 time.sleep(min(1, LOCK_WAIT_SECONDS / 10))
-        yield True
+        yield stream.fileno()

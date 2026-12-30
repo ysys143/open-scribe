@@ -213,7 +213,7 @@ def run_worker(name, argv, request, timeout=None):
         if request.get('device') == 'mps':
             largest = max((request[key] for key in given), default=guard.BATCHES[0])
             request['gpu_memory_bytes'] = guard.gpu_limit_bytes(name, seconds, largest)
-        result = _run_worker(name, argv, request, timeout)
+        result = _run_worker(name, argv, request, timeout, () if held is True else (held,))
         used = {key: (result.get('batch_sizes') or request)[key] for key in automatic}
         if any(size < guard.BATCHES[0] for size in used.values()):
             print('[INFO] Local diarization lowered its batch size to fit the memory: '
@@ -221,7 +221,7 @@ def run_worker(name, argv, request, timeout=None):
         return result
 
 
-def _run_worker(name, argv, request, timeout):
+def _run_worker(name, argv, request, timeout, inherited=()):
     with tempfile.TemporaryDirectory(prefix='scribe-local-') as temporary:
         folder = Path(temporary)
         output = folder / 'result.json'
@@ -229,7 +229,7 @@ def _run_worker(name, argv, request, timeout):
         write_json(request_path, {**request, 'output': str(output)})
         with (folder / 'worker.log').open('w+b') as log:
             child = subprocess.Popen([*argv, str(request_path)], stdout=log, stderr=subprocess.STDOUT,
-                                     env=worker_environment())
+                                     env=worker_environment(), pass_fds=inherited)
             if name in GUARDED:
                 _lower_priority(child)
             code = _wait(child, name, timeout)
