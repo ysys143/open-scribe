@@ -1,0 +1,17 @@
+{
+  "name": "non-ascii-digit-before-dot",
+  "kind": "common",
+  "translated": false,
+  "tokens": [
+    {"text": "عدد", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": " ٣", "speaker": "1", "start_ms": 100, "end_ms": 200},
+    {"text": ".", "speaker": "1", "start_ms": 200, "end_ms": 300},
+    {"text": " Next", "speaker": "1", "start_ms": 300, "end_ms": 400},
+    {"text": ".", "speaker": "1", "start_ms": 400, "end_ms": 500}
+  ],
+  "file": [
+    ["1", "عدد ٣.", ""],
+    ["1", "Next.", ""]
+  ],
+  "realtime": "same"
+}

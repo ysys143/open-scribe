@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from src.core.speech.sentences import join,paragraphs,render,sentences,turns
+
 
 def digest(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
@@ -15,40 +17,43 @@ class DiarizedText(str):
         return value
 
 
-def label_units(data,index,offset,timestamps,stamp):
+def with_translation(rendered,source,translation):
+    translation=(translation or '').strip()
+    return rendered+'\n  → '+translation if translation and translation!=source.strip() else rendered
+
+
+def _tokens(data):
+    """Provider words or segments in the token shape sentences() reads."""
+    if isinstance(data.get('tokens'),list):return data['tokens']
     units=data.get('words') or data.get('segments') or []
-    if not any(u.get('speaker_id',u.get('speaker')) is not None for u in units):return None
-    # Do not drop source text when the provider's labelled units are incomplete.
-    if ''.join(''.join(u.get('text','') for u in units).split())!=''.join(data['text'].split()):return None
-    turns=[]
-    explicit_spacing=any(u.get('type')=='spacing' or u.get('text','').isspace() for u in units)
+    explicit_spacing=data.get('verbatim_spacing') or any(u.get('type')=='spacing' or u.get('text','').isspace() for u in units)
+    def milliseconds(value):return value*1000 if isinstance(value,(int,float)) else None
+    result=[]
     for unit in units:
         text=unit.get('text','')
-        if not text:continue
-        speaker=unit.get('speaker_id',unit.get('speaker'))
-        if unit.get('type')=='spacing' and turns:speaker=turns[-1]['raw_speaker']
-        if turns and turns[-1]['raw_speaker']==speaker:
-            # Scribe includes explicit spacing events; segment-only responses may not.
-            separator='' if explicit_spacing else ' '
-            turns[-1]['text']+=separator+text
-        else:
-            turns.append({'raw_speaker':speaker,'text':text,'start':unit.get('start')})
-    text_parts=[];records=[];spans=[];position=0
-    for number,turn in enumerate(turns):
-        text=turn['text'].strip()
-        if not text:continue
-        speaker=turn['raw_speaker']
-        label=f'chunk{index}/{speaker}' if speaker is not None else None
-        prefix=''
-        if timestamps and isinstance(turn['start'],(int,float)):
-            prefix=f'[{stamp(offset+turn["start"])}] '
-        if label:
-            spans.append({'start':position+len(prefix),'end':position+len(prefix)+len(label),'label':label})
-            prefix+=label+': '
-        rendered=prefix+text
-        text_parts.append(rendered);position+=len(rendered)+1
-        records.append({'id':f'chunk{index}:turn{number}','speaker':label,'text':text})
-    return '\n'.join(text_parts),records,spans
+        # Scribe includes explicit spacing events; segment-only responses may not.
+        if text and result and not explicit_spacing:text=' '+text
+        result.append({'text':text,'speaker':unit.get('speaker_id',unit.get('speaker')),
+                       'start_ms':milliseconds(unit.get('start')),'end_ms':milliseconds(unit.get('end'))})
+    return result
+
+
+def label_units(data,index,offset,timestamps,stamp,speakers=True):
+    """(text, speaker turns, label spans) laid out in paragraphs, or None to keep the plain text."""
+    units=data.get('words') or data.get('segments') or []
+    if speakers and not any(u.get('speaker_id',u.get('speaker')) is not None for u in units):return None
+    if not speakers and not any(isinstance(u.get('start'),(int,float)) for u in units):return None
+    # Do not drop source text when the provider's units are incomplete.
+    if ''.join(''.join(u.get('text','') for u in units).split())!=''.join(data['text'].split()):return None
+    tokens=_tokens(data)
+    if not speakers:tokens=[{**t,'speaker':None} for t in tokens]
+    spoken=sentences(tokens)
+    if not spoken:return None
+    def label(speaker):return None if speaker is None else f'chunk{index}/{speaker}'
+    text,spans=render(paragraphs(spoken),label,(lambda ms:stamp(offset+ms/1000)) if timestamps else None)
+    records=[{'id':f'chunk{index}:turn{number}','speaker':label(turn[0]['speaker']),'text':join([s['src'] for s in turn])}
+             for number,turn in enumerate(turns(spoken))]
+    return text,records,[{'start':start,'end':end,'label':label(speaker)} for start,end,speaker in spans]
 
 
 def save_context(path,text):

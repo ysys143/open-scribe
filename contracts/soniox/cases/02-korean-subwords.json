@@ -1,0 +1,26 @@
+{
+  "name": "korean-subwords",
+  "kind": "common",
+  "translated": false,
+  "tokens": [
+    {"text": "안", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": "녕", "speaker": "1", "start_ms": 100, "end_ms": 200},
+    {"text": "하", "speaker": "1", "start_ms": 200, "end_ms": 300},
+    {"text": "세", "speaker": "1", "start_ms": 300, "end_ms": 400},
+    {"text": "요", "speaker": "1", "start_ms": 400, "end_ms": 500},
+    {"text": ".", "speaker": "1", "start_ms": 500, "end_ms": 600},
+    {"text": " 오", "speaker": "1", "start_ms": 600, "end_ms": 700},
+    {"text": "늘", "speaker": "1", "start_ms": 700, "end_ms": 800},
+    {"text": " 회", "speaker": "1", "start_ms": 800, "end_ms": 900},
+    {"text": "의", "speaker": "1", "start_ms": 900, "end_ms": 1000},
+    {"text": "입", "speaker": "1", "start_ms": 1000, "end_ms": 1100},
+    {"text": "니", "speaker": "1", "start_ms": 1100, "end_ms": 1200},
+    {"text": "다", "speaker": "1", "start_ms": 1200, "end_ms": 1300},
+    {"text": ".", "speaker": "1", "start_ms": 1300, "end_ms": 1400}
+  ],
+  "file": [
+    ["1", "안녕하세요.", ""],
+    ["1", "오늘 회의입니다.", ""]
+  ],
+  "realtime": "same"
+}

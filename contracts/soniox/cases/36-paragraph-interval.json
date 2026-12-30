@@ -1,0 +1,24 @@
+{
+  "name": "paragraph-interval",
+  "kind": "layout",
+  "translated": false,
+  "tokens": [
+    {"text": " S0.", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": " S10.", "speaker": "1", "start_ms": 10000, "end_ms": 10100},
+    {"text": " S20.", "speaker": "1", "start_ms": 20000, "end_ms": 20100},
+    {"text": " S29.", "speaker": "1", "start_ms": 29000, "end_ms": 29100},
+    {"text": " S31.", "speaker": "1", "start_ms": 31000, "end_ms": 31100},
+    {"text": " S45.", "speaker": "1", "start_ms": 45000, "end_ms": 45100},
+    {"text": " S62.", "speaker": "1", "start_ms": 62000, "end_ms": 62100}
+  ],
+  "file": [
+    ["1", "S0.", ""],
+    ["1", "S10.", ""],
+    ["1", "S20.", ""],
+    ["1", "S29.", ""],
+    ["1", "S31.", ""],
+    ["1", "S45.", ""],
+    ["1", "S62.", ""]
+  ],
+  "layout": "[00:00] 화자 1: S0. S10. S20. S29.\n[00:31] S31. S45.\n[01:02] S62."
+}

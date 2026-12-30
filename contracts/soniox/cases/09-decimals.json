@@ -1,0 +1,35 @@
+{
+  "name": "decimals",
+  "kind": "common",
+  "translated": false,
+  "tokens": [
+    {"text": "It", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": " is", "speaker": "1", "start_ms": 100, "end_ms": 200},
+    {"text": " 100", "speaker": "1", "start_ms": 200, "end_ms": 300},
+    {"text": ".", "speaker": "1", "start_ms": 300, "end_ms": 400},
+    {"text": "5", "speaker": "1", "start_ms": 400, "end_ms": 500},
+    {"text": " km", "speaker": "1", "start_ms": 500, "end_ms": 600},
+    {"text": ".", "speaker": "1", "start_ms": 600, "end_ms": 700},
+    {"text": " Version", "speaker": "1", "start_ms": 700, "end_ms": 800},
+    {"text": " 3", "speaker": "1", "start_ms": 800, "end_ms": 900},
+    {"text": ".", "speaker": "1", "start_ms": 900, "end_ms": 1000},
+    {"text": "5", "speaker": "1", "start_ms": 1000, "end_ms": 1100},
+    {"text": " is", "speaker": "1", "start_ms": 1100, "end_ms": 1200},
+    {"text": " out", "speaker": "1", "start_ms": 1200, "end_ms": 1300},
+    {"text": ".", "speaker": "1", "start_ms": 1300, "end_ms": 1400},
+    {"text": " He", "speaker": "1", "start_ms": 1400, "end_ms": 1500},
+    {"text": " paid", "speaker": "1", "start_ms": 1500, "end_ms": 1600},
+    {"text": " 100", "speaker": "1", "start_ms": 1600, "end_ms": 1700},
+    {"text": ".", "speaker": "1", "start_ms": 1700, "end_ms": 1800},
+    {"text": " Then", "speaker": "1", "start_ms": 1800, "end_ms": 1900},
+    {"text": " left", "speaker": "1", "start_ms": 1900, "end_ms": 2000},
+    {"text": ".", "speaker": "1", "start_ms": 2000, "end_ms": 2100}
+  ],
+  "file": [
+    ["1", "It is 100.5 km.", ""],
+    ["1", "Version 3.5 is out.", ""],
+    ["1", "He paid 100.", ""],
+    ["1", "Then left.", ""]
+  ],
+  "realtime": "same"
+}

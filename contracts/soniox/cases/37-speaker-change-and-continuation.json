@@ -1,0 +1,16 @@
+{
+  "name": "speaker-change-and-continuation",
+  "kind": "layout",
+  "translated": false,
+  "tokens": [
+    {"text": " The first long remark.", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": " It keeps going on.", "speaker": "1", "start_ms": 35000, "end_ms": 35100},
+    {"text": " Now a long reply follows.", "speaker": "2", "start_ms": 40000, "end_ms": 40100}
+  ],
+  "file": [
+    ["1", "The first long remark.", ""],
+    ["1", "It keeps going on.", ""],
+    ["2", "Now a long reply follows.", ""]
+  ],
+  "layout": "[00:00] 화자 1: The first long remark.\n[00:35] It keeps going on.\n[00:40] 화자 2: Now a long reply follows."
+}

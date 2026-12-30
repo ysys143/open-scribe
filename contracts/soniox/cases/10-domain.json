@@ -1,0 +1,20 @@
+{
+  "name": "domain",
+  "kind": "common",
+  "translated": false,
+  "tokens": [
+    {"text": "Visit", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": " google", "speaker": "1", "start_ms": 100, "end_ms": 200},
+    {"text": ".", "speaker": "1", "start_ms": 200, "end_ms": 300},
+    {"text": "com", "speaker": "1", "start_ms": 300, "end_ms": 400},
+    {"text": " today", "speaker": "1", "start_ms": 400, "end_ms": 500},
+    {"text": ".", "speaker": "1", "start_ms": 500, "end_ms": 600}
+  ],
+  "file": [
+    ["1", "Visit google.com today.", ""]
+  ],
+  "realtime": [
+    ["1", "Visit google.", ""],
+    ["1", "com today.", ""]
+  ]
+}

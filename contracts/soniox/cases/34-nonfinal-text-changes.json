@@ -1,0 +1,16 @@
+{
+  "name": "nonfinal-text-changes",
+  "kind": "stream",
+  "translated": false,
+  "messages": [
+    [{"text": "Hel", "speaker": "1", "start_ms": 0, "end_ms": 100, "is_final": false}],
+    [{"text": "Help", "speaker": "1", "start_ms": 0, "end_ms": 100, "is_final": false}],
+    [{"text": "Hello", "speaker": "1", "start_ms": 0, "end_ms": 100, "is_final": true}, {"text": ".", "speaker": "1", "start_ms": 100, "end_ms": 200, "is_final": true}],
+    [{"text": " By", "speaker": "1", "start_ms": 200, "end_ms": 300, "is_final": false}],
+    [{"text": " Bye", "speaker": "1", "start_ms": 200, "end_ms": 300, "is_final": true}, {"text": ".", "speaker": "1", "start_ms": 300, "end_ms": 400, "is_final": true}]
+  ],
+  "realtime": [
+    ["1", "Hello.", ""],
+    ["1", "Bye.", ""]
+  ]
+}

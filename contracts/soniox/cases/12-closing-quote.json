@@ -1,0 +1,22 @@
+{
+  "name": "closing-quote",
+  "kind": "common",
+  "translated": false,
+  "tokens": [
+    {"text": "He", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": " said", "speaker": "1", "start_ms": 100, "end_ms": 200},
+    {"text": " \"", "speaker": "1", "start_ms": 200, "end_ms": 300},
+    {"text": "Stop", "speaker": "1", "start_ms": 300, "end_ms": 400},
+    {"text": ".", "speaker": "1", "start_ms": 400, "end_ms": 500},
+    {"text": "\"", "speaker": "1", "start_ms": 500, "end_ms": 600},
+    {"text": " Then", "speaker": "1", "start_ms": 600, "end_ms": 700},
+    {"text": " he", "speaker": "1", "start_ms": 700, "end_ms": 800},
+    {"text": " left", "speaker": "1", "start_ms": 800, "end_ms": 900},
+    {"text": ".", "speaker": "1", "start_ms": 900, "end_ms": 1000}
+  ],
+  "file": [
+    ["1", "He said \"Stop.\"", ""],
+    ["1", "Then he left.", ""]
+  ],
+  "realtime": "same"
+}

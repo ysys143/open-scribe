@@ -1,0 +1,15 @@
+{
+  "name": "translation-before-any-source",
+  "kind": "common",
+  "translated": true,
+  "tokens": [
+    {"text": " 안녕.", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "translation"},
+    {"text": " Hi", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "original"},
+    {"text": ".", "speaker": "1", "start_ms": 100, "end_ms": 200, "translation_status": "original"}
+  ],
+  "file": [
+    ["", "", "안녕."],
+    ["1", "Hi.", ""]
+  ],
+  "realtime": null
+}

@@ -27,10 +27,15 @@ class ModernTranscriber(BaseTranscriber):
         duration=get_audio_duration(audio_path)
         if not math.isfinite(duration) or duration<=0:raise ValueError('audio duration is unavailable')
         from src.core.speech.adapters import policy,single_request,OpenRouterSTTAdapter
-        settings=stage('asr');opts=settings.get('options',{})
+        settings=stage('asr');opts=dict(settings.get('options',{}))
+        # Only Soniox translates; leaving the key out elsewhere keeps existing cache identities.
+        default=opts.pop('translation_target',None)
+        target=kwargs.get('translation_target') or default
+        if target and self.selected.startswith('soniox/'):opts['translation_target']=target.lower()
         spec,chosen,enabled=policy(self.selected,opts,settings.get('provider','auto'))
         if spec.diarization=='supported':
-            return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False))
+            return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
+                                  discard_pending=kwargs.get('discard_pending',False))
         provider,selected=route(self.selected)
         if chosen!='auto':
             provider=chosen
@@ -39,7 +44,7 @@ class ModernTranscriber(BaseTranscriber):
         from src.core.speech.labels import DiarizedText,digest,label_units
         from src.core.speech.checkpoint import Checkpoint,ASRResult,ASRResponseError,response_text,write_json
         checkpoint=Checkpoint(self.config.TRANSCRIPT_PATH,audio_path,
-            {'version':1,'provider':provider,'model':selected,'options':stage('asr').get('options',{}),
+            {'version':1,'provider':provider,'model':selected,'options':opts,
              'chunk_seconds':30,'encoding':'pcm16-16000-mono'})
         print(f'ASR progress: {checkpoint.root}',flush=True)
         parts=[];turns=[];spans=[];position=0;issues=[];usable=0

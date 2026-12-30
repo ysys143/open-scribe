@@ -1,0 +1,39 @@
+{
+  "name": "no-punctuation",
+  "kind": "layout",
+  "translated": false,
+  "tokens": [
+    {"text": " w0", "speaker": "1", "start_ms": 0, "end_ms": 100},
+    {"text": " w1", "speaker": "1", "start_ms": 5000, "end_ms": 5100},
+    {"text": " w2", "speaker": "1", "start_ms": 10000, "end_ms": 10100},
+    {"text": " w3", "speaker": "1", "start_ms": 15000, "end_ms": 15100},
+    {"text": " w4", "speaker": "1", "start_ms": 20000, "end_ms": 20100},
+    {"text": " w5", "speaker": "1", "start_ms": 25000, "end_ms": 25100},
+    {"text": " w6", "speaker": "1", "start_ms": 30000, "end_ms": 30100},
+    {"text": " w7", "speaker": "1", "start_ms": 35000, "end_ms": 35100},
+    {"text": " w8", "speaker": "1", "start_ms": 40000, "end_ms": 40100},
+    {"text": " w9", "speaker": "1", "start_ms": 45000, "end_ms": 45100},
+    {"text": " w10", "speaker": "1", "start_ms": 50000, "end_ms": 50100},
+    {"text": " w11", "speaker": "1", "start_ms": 55000, "end_ms": 55100},
+    {"text": " w12", "speaker": "1", "start_ms": 60000, "end_ms": 60100},
+    {"text": " w13", "speaker": "1", "start_ms": 65000, "end_ms": 65100},
+    {"text": " w14", "speaker": "1", "start_ms": 70000, "end_ms": 70100},
+    {"text": " w15", "speaker": "1", "start_ms": 75000, "end_ms": 75100},
+    {"text": " w16", "speaker": "1", "start_ms": 80000, "end_ms": 80100},
+    {"text": " w17", "speaker": "1", "start_ms": 85000, "end_ms": 85100},
+    {"text": " w18", "speaker": "1", "start_ms": 90000, "end_ms": 90100},
+    {"text": " w19", "speaker": "1", "start_ms": 95000, "end_ms": 95100},
+    {"text": " w20", "speaker": "1", "start_ms": 100000, "end_ms": 100100},
+    {"text": " w21", "speaker": "1", "start_ms": 105000, "end_ms": 105100},
+    {"text": " w22", "speaker": "1", "start_ms": 110000, "end_ms": 110100},
+    {"text": " w23", "speaker": "1", "start_ms": 115000, "end_ms": 115100},
+    {"text": " w24", "speaker": "1", "start_ms": 120000, "end_ms": 120100},
+    {"text": " w25", "speaker": "1", "start_ms": 125000, "end_ms": 125100}
+  ],
+  "file": [
+    ["1", "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11", ""],
+    ["1", "w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23", ""],
+    ["1", "w24 w25", ""]
+  ],
+  "layout": "[00:00] 화자 1: w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11\n[01:00] w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23\n[02:00] w24 w25"
+}

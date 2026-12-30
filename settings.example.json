@@ -15,7 +15,8 @@
       "model": "openai/gpt-transcribe",
       "provider": "auto",
       "options": {
-        "diarize": false,
+        "diarize": null,
+        "translation_target": null,
         "request_timeout_seconds": 1800
       }
     },
@@ -31,6 +32,10 @@
     },
     "elevenlabs": {
       "api_key_env": "ELEVENLABS_API_KEY",
+      "api_key_file": null
+    },
+    "soniox": {
+      "api_key_env": "SONIOX_API_KEY",
       "api_key_file": null
     }
   }

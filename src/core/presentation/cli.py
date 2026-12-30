@@ -3,6 +3,7 @@ Command-line interface for Open-Scribe
 """
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -20,6 +21,27 @@ from src.core.postprocess.summary import generate_summary, format_summary_output
 from src.core.postprocess.subtitles import convert_transcript_to_srt
 from src.core.postprocess.translator import SubtitleTranslator
 from src.integrations import notion as notion
+
+def language_code(value):
+    if not (len(value)==2 and value.isascii() and value.isalpha()):
+        raise argparse.ArgumentTypeError('two-letter language code required, for example ko')
+    return value.lower()
+
+
+def saved_translation_target(job):
+    """Target language of the Soniox translation inside a job's saved transcript."""
+    path=(job or {}).get('transcript_path')
+    if not path:return None
+    status=Path(path).with_name(Path(path).stem+'_asr_status.json')
+    try:return json.loads(status.read_text(encoding='utf-8')).get('translation_target')
+    except (OSError,ValueError):return None
+
+
+def asr_status_record(text_sha256,issues,cache_path,translation_target):
+    record={'text_sha256':text_sha256,'issues':issues,'cache_path':cache_path}
+    if translation_target:record['translation_target']=translation_target
+    return record
+
 
 def create_argument_parser():
     """Create and configure argument parser"""
@@ -112,6 +134,13 @@ Settings:
     )
 
     parser.add_argument(
+        '--translate-to',
+        metavar='LANG',
+        type=language_code,
+        help='Soniox 전사와 함께 번역 (soniox 모델 전용, 예: ko). --translate(LLM 번역)와 별개'
+    )
+
+    parser.add_argument(
         '--verbose', '-v',
         action='store_true',
         default=Config.VERBOSE,
@@ -168,6 +197,12 @@ Settings:
         '--force', '-f',
         action='store_true',
         help='Force re-transcription even if exists'
+    )
+
+    parser.add_argument(
+        '--discard-pending',
+        action='store_true',
+        help='Soniox only: give up an unfinished remote transcription of this file and submit it again (billed again)'
     )
 
     parser.add_argument(
@@ -232,6 +267,11 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     if args.downloads and config.DOWNLOADS_PATH is None:
         raise ValueError('복사하려면 settings.json에 copy_to_path를 지정하세요.')
 
+    translate_to=getattr(args,'translate_to',None)
+    if translate_to and not args.engine.startswith('soniox/'):
+        print("Error: --translate-to requires a Soniox engine (--engine soniox/stt-async-v6)")
+        return False
+
     # Check if input is a local audio file
     is_local_file = is_local_audio_file(input_path)
 
@@ -277,13 +317,18 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     # Check for existing job and progress
     existing_job = db.get_job_progress(video_id, args.engine)
     job_id = None
+    # A saved transcript without the requested translation cannot satisfy this run.
+    retranslate = bool(translate_to and existing_job and existing_job.get('transcription_completed')
+                       and saved_translation_target(existing_job) != translate_to)
+    if retranslate:
+        print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 Soniox 전사를 다시 실행합니다")
 
     if existing_job:
         job_id = existing_job['id']
         if not args.force:
             print("\n[DB] Checking existing progress...")
             # If fully completed, just return
-            if existing_job['status'] == 'completed' and existing_job['transcription_completed']:
+            if existing_job['status'] == 'completed' and existing_job['transcription_completed'] and not retranslate:
                 print(f"[OK] Transcription already completed: {existing_job['transcript_path']}")
                 if ((not args.summary or existing_job['summary_completed'])
                         and (not args.srt or existing_job.get('srt_completed'))
@@ -347,7 +392,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         asr_status_path=config.TRANSCRIPT_PATH/f'{safe_title}_asr_status.json'
         from src.core.speech.labels import save_context,restore_context,replace_names,digest
 
-        if existing_job and existing_job.get('transcription_completed') and not args.force:
+        translation_target=None
+        if existing_job and existing_job.get('transcription_completed') and not args.force and not retranslate:
             if existing_job.get('transcript_path') and Path(existing_job['transcript_path']).exists():
                 print("\n[CACHE] 저장된 전사 결과 사용")
                 transcript_path = Path(existing_job['transcript_path'])
@@ -359,6 +405,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                     import json
                     status_record=json.loads(asr_status_path.read_text())
                     if status_record.get('text_sha256')==digest(transcription):
+                        translation_target=status_record.get('translation_target')
                         asr_issues=status_record.get('issues',[]);asr_cache=status_record.get('cache_path')
                         if asr_issues:
                             from src.core.speech.checkpoint import ASRResult
@@ -381,7 +428,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 return False
 
             from src.core.speech.transcribers.modern import ModernTranscriber
-            refresh_kwargs={'refresh':args.force} if isinstance(transcriber,ModernTranscriber) else {}
+            refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending}
+                            if isinstance(transcriber,ModernTranscriber) else {})
             try:
                 # YouTube Transcript API uses URL directly, not audio file
                 if args.engine == 'youtube-transcript-api':
@@ -407,6 +455,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 raise
             asr_issues=getattr(transcription,'asr_issues',[])
             asr_cache=getattr(transcription,'asr_cache',None)
+            translation_target=getattr(transcription,'translation_target',None)
 
             if not transcription or not transcription.strip():  # Check for empty transcription
                 print("Error: Transcription failed")
@@ -419,8 +468,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             save_context(speaker_path,transcription)
             print(f"\nTranscript saved: {transcript_path}")
 
-            write_json(asr_status_path, {'text_sha256': digest(transcription),
-                                         'issues': asr_issues, 'cache_path': asr_cache})
+            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
             # Update transcription status
             db.update_transcription_status(job_id, True, str(transcript_path))
 
@@ -430,7 +478,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         # Generate summary if requested
         summary_text = None
         if args.summary:
-            if existing_job and existing_job.get('summary_completed') and not args.force:
+            if existing_job and existing_job.get('summary_completed') and not args.force and not retranslate:
                 print("\n[OK] Summary already generated")
                 summary_text = existing_job.get('summary')
             else:
@@ -451,8 +499,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                         if not raw_path.exists():save_text_file(transcription,raw_path)
                         save_text_file(named,transcript_path)
                         transcription=named
-                        write_json(asr_status_path, {'text_sha256': digest(transcription),
-                                                     'issues': asr_issues, 'cache_path': asr_cache})
+                        write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
                         print(f'Speaker labels updated: {transcript_path} (inferred; original: {raw_path})')
                     if asr_issues:
                         summary_text=f'[확인 필요 전사 기반 요약: ASR 확인 필요 항목 {len(asr_issues)}개가 있습니다.]\n\n'+str(summary_text)
@@ -570,7 +617,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
         # Update overall job status
         if transcription and transcription.strip():  # Check for non-empty transcription
-            write_json(asr_status_path,{'text_sha256':digest(transcription),'issues':asr_issues,'cache_path':asr_cache})
+            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
             db.update_job_status(job_id, 'partial' if asr_issues or failed_stages else 'completed', str(transcript_path), summary_text)
 
         # Clean up temp audio if not keeping
