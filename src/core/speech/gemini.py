@@ -247,6 +247,21 @@ def prepare(model,options,diarize,duration,root):
     return GeminiAdapter(Path(root)/'pending.json',diarize and not local)
 
 
+def finish_pending(result,path,model,options,discard=False):
+    """Wait for a job with Gemini's labels that an earlier run left unfinished: it has the words, and is paid for.
+
+    `result` is where its response belongs. A job of unknown outcome raises, as it does for the run that made it.
+    """
+    state=result.parent/'pending.json'
+    if result.is_file() or not state.is_file():return
+    adapter=GeminiAdapter(state,True)
+    if discard:return adapter.abandon()
+    pending=adapter._pending()
+    if not (pending.get('interaction_id') or pending.get('creating')):return
+    write_json(result,adapter.request(path,model,options,True))
+    adapter.finish()
+
+
 def _milliseconds(value):
     """A duration string such as "1.200s"."""
     try:return round(float(str(value).removesuffix('s'))*1000)

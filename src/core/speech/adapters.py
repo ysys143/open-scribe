@@ -196,6 +196,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         if model==gemini.FILE_MODEL and identity.get('speakers')!='builtin' and not refresh and not cache.has(0):
             # A response with Gemini's labels has the same words: it serves a run that does not use them.
             labelled=Checkpoint.locate(config.TRANSCRIPT_PATH,source,{**contract,'options':{**identity,'speakers':'builtin'}})/'0.json'
+            gemini.finish_pending(labelled,source,model,options,discard_pending)
             if labelled.is_file():
                 print('Using the words of the saved Gemini response; nothing is sent',flush=True)
                 cache.write(0,gemini.without_labels(json.loads(labelled.read_text(encoding='utf-8'))))
