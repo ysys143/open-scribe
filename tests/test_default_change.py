@@ -1,5 +1,5 @@
 """A recording transcribed under the former default engine, run again after the default changed."""
-import contextlib,io,sqlite3,tempfile,unittest
+import contextlib,io,json,sqlite3,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from src.core.config.document import defaults,validate
@@ -80,6 +80,26 @@ class DefaultChangeTests(unittest.TestCase):
         self.run_cli('--engine',OLD);first=self.audio
         self.audio=first.parent/'other'/'talk.wav';self.audio.parent.mkdir();write_wav(self.audio,1)
         self.run_cli();self.assertEqual(self.paid,[OLD,NEW]);self.assertIn(OLD,self.kept()[0])
+
+    def store_response(self,model='gpt-transcribe'):
+        from src.core.speech.checkpoint import file_sha
+        folder=self.config.TRANSCRIPT_PATH/'.asr-cache/x';folder.mkdir(parents=True)
+        (folder/'source.json').write_text(json.dumps({'source_sha256':file_sha(self.audio),'contract':{'model':model}}))
+
+    def test_a_moved_file_is_the_same_recording(self):
+        self.run_cli('--engine',OLD);self.store_response()
+        moved=self.audio.parent/'moved'/'talk.wav';moved.parent.mkdir();self.audio.rename(moved);self.audio=moved
+        self.run_cli();self.assertEqual(self.paid,[OLD])
+
+    def test_a_relative_path_from_another_folder_is_the_same_recording(self):
+        self.run_cli('--engine',OLD);self.store_response()
+        with contextlib.closing(sqlite3.connect(self.config.DB_PATH)) as db,db:db.execute("update transcription_jobs set url='talk.wav'")
+        self.run_cli();self.assertEqual(self.paid,[OLD])
+
+    def test_other_content_under_the_same_name_is_said_before_it_is_transcribed(self):
+        self.run_cli('--engine',OLD);self.store_response();first=self.audio
+        self.audio=first.parent/'other'/'talk.wav';self.audio.parent.mkdir();write_wav(self.audio,2)
+        said=self.run_cli();self.assertEqual(self.paid,[OLD,NEW]);self.assertIn('같은 이름의 녹음',said)
 
     def test_a_request_already_sent_to_the_default_engine_is_taken_up(self):
         self.run_cli('--engine',OLD)
