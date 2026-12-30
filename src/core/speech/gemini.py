@@ -248,9 +248,9 @@ def _by_word(tokens):
         letters=any(character.isalnum() for character in text)
         before=(words[-1][-1].get('text') or '') if words else ''
         if (not words or text[:1].isspace() or before.strip() and before[-1:].isspace()
-                or letters and previous is not None
+                or letters and previous is not None and any(c.isalnum() for t in words[-1] for c in t.get('text') or '')
                 and (UNSPACED.search(text) or UNSPACED.search(previous) and not HANGUL.search(text)
-                     or token.get('speaker') and speaker and token['speaker']!=speaker)):
+                     or token.get('speaker') not in (None,'?',speaker) and speaker not in (None,'?'))):
             words.append([token])
         else:words[-1].append(token)
         if letters:previous,speaker=text,token.get('speaker')

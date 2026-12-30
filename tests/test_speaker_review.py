@@ -46,8 +46,13 @@ class WordTests(unittest.TestCase):
     def test_a_change_of_the_services_speaker_ends_a_word_without_a_space(self):
         said=[token('안녕',0,400),token('하세요',400,900),token('.',900,950,'2'),token('네',1000,1400,'2'),token('네.',1400,1700,'2')]
         self.assertEqual(speakers(said,[(0,.96,'a'),(.97,2,'b')]),'aaabb')
-        unlabelled=[token('안녕',0,400),token('하세요',400,900,None)]
-        self.assertEqual(speakers(unlabelled,[(0,.4,'a'),(.4,.9,'b')]),'bb')
+        for unknown in (None,'?'):
+            for said in ([token('안녕',0,400),token('하세요',400,900,unknown)],[token('안녕',0,400,unknown),token('하세요',400,900)]):
+                self.assertEqual(speakers(said,[(0,.4,'a'),(.4,.9,'b')]),'bb')
+
+    def test_a_space_stays_with_the_word_it_opens_when_the_service_changes_speaker(self):
+        said=[token('네',0,300),token(' ',300,400),token('뭐',1000,1300,'2')]
+        self.assertEqual([len(word) for word in gemini._by_word(said)],[1,2])
 
     def test_a_translation_still_follows_its_words(self):
         said=[token('좋',0,200),token('아요.',200,900),{'text':'Good.','speaker':'1','translation_status':'translation'}]
