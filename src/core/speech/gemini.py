@@ -215,19 +215,52 @@ def add_local_speakers(path,options,saved,refresh=False,transcript='Gemini trans
     return result
 
 
+# Written without spaces between words: each token is taken as a word of its own.
+UNSPACED=re.compile('[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff'
+                    '\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff]')
+HANGUL=re.compile('[\uac00-\ud7a3]')
+
+
+def _by_word(tokens):
+    """Tokens can be pieces of a word (Soniox). White space starts a word; punctuation belongs to the word before."""
+    words=[];previous=None          # the latest token that had letters
+    for token in tokens:
+        text=token.get('text') or ''
+        letters=any(character.isalnum() for character in text)
+        before=(words[-1][-1].get('text') or '') if words else ''
+        if (not words or text[:1].isspace() or before.strip() and before[-1:].isspace()
+                or letters and previous is not None
+                and (UNSPACED.search(text) or UNSPACED.search(previous) and not HANGUL.search(text))):
+            words.append([token])
+        else:words[-1].append(token)
+        if letters:previous=text
+    return words
+
+
+def _span(word):
+    """(start, end) in seconds of a word, from its letters where they have times; None without any time."""
+    timed=[t for t in word if t.get('start_ms') is not None]
+    timed=[t for t in timed if any(c.isalnum() for c in t.get('text') or '')] or timed
+    if not timed:return None
+    return (min(t['start_ms'] for t in timed)/1000,
+            max(t['end_ms'] if t.get('end_ms') is not None else t['start_ms'] for t in timed)/1000)
+
+
 def apply_local_speakers(tokens,turns):
     """Give the transcribed words their local speakers, before any layout. Words without a time stay unknown.
+
+    A speaker is given to a whole word, by the time the whole word takes.
 
     A translation has no times of its own: it follows the latest words the service gave the same label.
     """
     from src.core.speech.local.merge import assign_speakers
     spoken=[t for t in tokens if t.get('translation_status')!='translation']
-    timed=[t for t in spoken if t.get('start_ms') is not None]
-    words=assign_speakers([{'start':t['start_ms']/1000,
-                            'end':(t['end_ms'] if t.get('end_ms') is not None else t['start_ms'])/1000} for t in timed],turns)
+    words=[(word,span) for word,span in ((word,_span(word)) for word in _by_word(spoken)) if span]
+    found=assign_speakers([{'start':start,'end':end} for _,(start,end) in words],turns)
     service=[t.get('speaker') for t in tokens]
     for token in spoken:token['speaker']='?' if turns else None
-    for token,word in zip(timed,words):token['speaker']=word['speaker']
+    for (word,_),heard in zip(words,found):
+        for token in word:token['speaker']=heard['speaker']
     heard={};latest=None
     for token,label in zip(tokens,service):
         if token.get('translation_status')=='translation':token['speaker']=heard.get(label,latest)
