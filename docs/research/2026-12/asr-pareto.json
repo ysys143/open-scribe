@@ -1,0 +1,615 @@
+{
+ "rate_krw_per_usd": 1333,
+ "mac_rental_usd_per_hour": [
+  0.57,
+  1.0,
+  1.97
+ ],
+ "columns": [
+  "transcription",
+  "speakers",
+  "both"
+ ],
+ "rows": {
+  "real": [
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 10.204,
+     "kind": "api"
+    },
+    {
+     "name": "Gemini",
+     "krw_per_hour": 255.936,
+     "low": 255.936,
+     "high": 255.936,
+     "error_percent": 12.551,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 11.063,
+     "kind": "api"
+    },
+    {
+     "name": "Cohere 2",
+     "krw_per_hour": 24.079,
+     "low": 13.725,
+     "high": 47.435,
+     "error_percent": 12.301,
+     "kind": "local"
+    },
+    {
+     "name": "Nano (5분 조각)",
+     "krw_per_hour": 12.473,
+     "low": 7.109,
+     "high": 24.571,
+     "error_percent": 13.729,
+     "kind": "local"
+    },
+    {
+     "name": "Apple Speech",
+     "krw_per_hour": 7.622,
+     "low": 4.345,
+     "high": 15.016,
+     "error_percent": 13.447,
+     "kind": "local"
+    },
+    {
+     "name": "TinyASR",
+     "krw_per_hour": 18.882,
+     "low": 10.763,
+     "high": 37.198,
+     "error_percent": 14.328,
+     "kind": "local"
+    },
+    {
+     "name": "Whisper",
+     "krw_per_hour": 103.591,
+     "low": 59.047,
+     "high": 204.075,
+     "error_percent": 12.833,
+     "kind": "local"
+    }
+   ],
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 59.627,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 4.373,
+     "kind": "api"
+    },
+    {
+     "name": "pyannote",
+     "krw_per_hour": 23.732,
+     "low": 13.527,
+     "high": 46.753,
+     "error_percent": 1.944,
+     "kind": "local"
+    },
+    {
+     "name": "Nemotron 3",
+     "krw_per_hour": 2.079,
+     "low": 1.185,
+     "high": 4.095,
+     "error_percent": 57.959,
+     "kind": "local"
+    }
+   ],
+   [
+    {
+     "name": "Soniox +P",
+     "krw_per_hour": 157.032,
+     "low": 146.827,
+     "high": 180.053,
+     "error_percent": 16.132,
+     "kind": "mix"
+    },
+    {
+     "name": "Gemini +P",
+     "krw_per_hour": 279.668,
+     "low": 269.463,
+     "high": 302.689,
+     "error_percent": 15.01,
+     "kind": "mix"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 19.061,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo +P",
+     "krw_per_hour": 683.732,
+     "low": 673.527,
+     "high": 706.753,
+     "error_percent": 12.822,
+     "kind": "mix"
+    },
+    {
+     "name": "Cohere 2 +P",
+     "krw_per_hour": 47.811,
+     "low": 27.252,
+     "high": 94.188,
+     "error_percent": 14.642,
+     "kind": "local"
+    },
+    {
+     "name": "Nano (5분 조각) +P",
+     "krw_per_hour": 36.205,
+     "low": 20.637,
+     "high": 71.324,
+     "error_percent": 16.094,
+     "kind": "local"
+    },
+    {
+     "name": "Apple Speech +P",
+     "krw_per_hour": 31.355,
+     "low": 17.872,
+     "high": 61.768,
+     "error_percent": 15.069,
+     "kind": "local"
+    },
+    {
+     "name": "TinyASR +P",
+     "krw_per_hour": 42.614,
+     "low": 24.29,
+     "high": 83.95,
+     "error_percent": 15.549,
+     "kind": "local"
+    },
+    {
+     "name": "Whisper +P",
+     "krw_per_hour": 127.324,
+     "low": 72.574,
+     "high": 250.827,
+     "error_percent": 14.602,
+     "kind": "local"
+    }
+   ]
+  ],
+  "en": [
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 20.936,
+     "kind": "api"
+    },
+    {
+     "name": "Gemini",
+     "krw_per_hour": 255.936,
+     "low": 255.936,
+     "high": 255.936,
+     "error_percent": 19.625,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 29.636,
+     "kind": "api"
+    },
+    {
+     "name": "Cohere 2",
+     "krw_per_hour": 23.942,
+     "low": 13.647,
+     "high": 47.166,
+     "error_percent": 20.554,
+     "kind": "local"
+    }
+   ],
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 17.428,
+     "kind": "api"
+    },
+    {
+     "name": "Gemini",
+     "krw_per_hour": 255.936,
+     "low": 255.936,
+     "high": 255.936,
+     "error_percent": 1.306,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 1.889,
+     "kind": "api"
+    },
+    {
+     "name": "Nemotron 3",
+     "krw_per_hour": 1.766,
+     "low": 1.006,
+     "high": 3.478,
+     "error_percent": 0.61,
+     "kind": "local"
+    },
+    {
+     "name": "pyannote",
+     "krw_per_hour": 26.66,
+     "low": 15.196,
+     "high": 52.52,
+     "error_percent": 2.071,
+     "kind": "local"
+    }
+   ],
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 39.855,
+     "kind": "api"
+    },
+    {
+     "name": "Soniox +N",
+     "krw_per_hour": 135.066,
+     "low": 134.306,
+     "high": 136.778,
+     "error_percent": 22.189,
+     "kind": "mix"
+    },
+    {
+     "name": "Gemini",
+     "krw_per_hour": 255.936,
+     "low": 255.936,
+     "high": 255.936,
+     "error_percent": 18.353,
+     "kind": "api"
+    },
+    {
+     "name": "Gemini +N",
+     "krw_per_hour": 257.702,
+     "low": 256.942,
+     "high": 259.414,
+     "error_percent": 22.051,
+     "kind": "mix"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 31.59,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo +N",
+     "krw_per_hour": 661.766,
+     "low": 661.006,
+     "high": 663.478,
+     "error_percent": 31.584,
+     "kind": "mix"
+    },
+    {
+     "name": "Cohere 2 +N",
+     "krw_per_hour": 25.708,
+     "low": 14.653,
+     "high": 50.644,
+     "error_percent": 21.811,
+     "kind": "local"
+    }
+   ]
+  ],
+  "full": [
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 29.638,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 39.203,
+     "kind": "api"
+    },
+    {
+     "name": "Cohere 2",
+     "krw_per_hour": 25.958,
+     "low": 14.796,
+     "high": 51.137,
+     "error_percent": 28.433,
+     "kind": "local"
+    },
+    {
+     "name": "Cohere 2 Nano",
+     "krw_per_hour": 11.363,
+     "low": 6.477,
+     "high": 22.385,
+     "error_percent": 29.861,
+     "kind": "local"
+    },
+    {
+     "name": "TinyASR",
+     "krw_per_hour": 17.652,
+     "low": 10.062,
+     "high": 34.774,
+     "error_percent": 49.895,
+     "kind": "local"
+    },
+    {
+     "name": "Apple Speech",
+     "krw_per_hour": 16.227,
+     "low": 9.249,
+     "high": 31.967,
+     "error_percent": 36.753,
+     "kind": "local"
+    },
+    {
+     "name": "Whisper",
+     "krw_per_hour": 86.738,
+     "low": 49.441,
+     "high": 170.873,
+     "error_percent": 39.151,
+     "kind": "local"
+    }
+   ],
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 42.093,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 2.569,
+     "kind": "api"
+    },
+    {
+     "name": "Nemotron 3",
+     "krw_per_hour": 1.766,
+     "low": 1.006,
+     "high": 3.478,
+     "error_percent": 1.102,
+     "kind": "local"
+    },
+    {
+     "name": "pyannote",
+     "krw_per_hour": 26.66,
+     "low": 15.196,
+     "high": 52.52,
+     "error_percent": 3.173,
+     "kind": "local"
+    }
+   ],
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 84.355,
+     "kind": "api"
+    },
+    {
+     "name": "Soniox +N",
+     "krw_per_hour": 135.066,
+     "low": 134.306,
+     "high": 136.778,
+     "error_percent": 30.883,
+     "kind": "mix"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 41.418,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo +N",
+     "krw_per_hour": 661.766,
+     "low": 661.006,
+     "high": 663.478,
+     "error_percent": 41.116,
+     "kind": "mix"
+    },
+    {
+     "name": "Cohere 2 +N",
+     "krw_per_hour": 27.724,
+     "low": 15.802,
+     "high": 54.615,
+     "error_percent": 29.547,
+     "kind": "local"
+    },
+    {
+     "name": "Cohere 2 Nano +N",
+     "krw_per_hour": 13.129,
+     "low": 7.483,
+     "high": 25.864,
+     "error_percent": 30.411,
+     "kind": "local"
+    },
+    {
+     "name": "TinyASR +N",
+     "krw_per_hour": 19.417,
+     "low": 11.068,
+     "high": 38.252,
+     "error_percent": 50.865,
+     "kind": "local"
+    },
+    {
+     "name": "Apple Speech +N",
+     "krw_per_hour": 17.993,
+     "low": 10.256,
+     "high": 35.446,
+     "error_percent": 38.063,
+     "kind": "local"
+    },
+    {
+     "name": "Whisper +N",
+     "krw_per_hour": 88.503,
+     "low": 50.447,
+     "high": 174.352,
+     "error_percent": 41.064,
+     "kind": "local"
+    }
+   ]
+  ],
+  "ko": [
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 6.792,
+     "kind": "api"
+    },
+    {
+     "name": "Gemini",
+     "krw_per_hour": 255.936,
+     "low": 255.936,
+     "high": 255.936,
+     "error_percent": 6.528,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 6.229,
+     "kind": "api"
+    }
+   ],
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 9.282,
+     "kind": "api"
+    },
+    {
+     "name": "Gemini",
+     "krw_per_hour": 255.936,
+     "low": 255.936,
+     "high": 255.936,
+     "error_percent": 10.083,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 5.747,
+     "kind": "api"
+    },
+    {
+     "name": "Nemotron 3",
+     "krw_per_hour": 1.766,
+     "low": 1.006,
+     "high": 3.478,
+     "error_percent": 1.493,
+     "kind": "local"
+    },
+    {
+     "name": "pyannote",
+     "krw_per_hour": 26.66,
+     "low": 15.196,
+     "high": 52.52,
+     "error_percent": 2.373,
+     "kind": "local"
+    }
+   ],
+   [
+    {
+     "name": "Soniox",
+     "krw_per_hour": 133.3,
+     "low": 133.3,
+     "high": 133.3,
+     "error_percent": 23.657,
+     "kind": "api"
+    },
+    {
+     "name": "Soniox +N",
+     "krw_per_hour": 135.066,
+     "low": 134.306,
+     "high": 136.778,
+     "error_percent": 9.878,
+     "kind": "mix"
+    },
+    {
+     "name": "Gemini",
+     "krw_per_hour": 255.936,
+     "low": 255.936,
+     "high": 255.936,
+     "error_percent": 26.937,
+     "kind": "api"
+    },
+    {
+     "name": "Gemini +N",
+     "krw_per_hour": 257.702,
+     "low": 256.942,
+     "high": 259.414,
+     "error_percent": 9.357,
+     "kind": "mix"
+    },
+    {
+     "name": "Daglo",
+     "krw_per_hour": 660.0,
+     "low": 660.0,
+     "high": 660.0,
+     "error_percent": 15.617,
+     "kind": "api"
+    },
+    {
+     "name": "Daglo +N",
+     "krw_per_hour": 661.766,
+     "low": 661.006,
+     "high": 663.478,
+     "error_percent": 9.058,
+     "kind": "mix"
+    }
+   ]
+  ]
+ }
+}
