@@ -249,12 +249,23 @@ class RecoveryTests(Case):
         self.run_request()
         self.assertEqual(len(self.api.uploads),1)
 
-    def test_error_statuses_end_the_request_and_say_the_next_run_sends_it_again(self):
-        for number,status in enumerate(('input_error','transcript_error','file_error'),1):
+    def test_a_failed_transcription_of_ours_starts_over_on_the_next_run(self):
+        self.api.statuses=['ai_requested','file_processing','transcript_error']
+        self.fails('transcript_error.*sends the recording again')
+        self.assertEqual((self.pending(),len(self.api.uploads)),([],1))
+
+    def test_a_rejected_file_is_not_sent_again_until_the_pending_request_is_discarded(self):
+        for number,status in enumerate(('input_error','file_error'),1):
             with self.subTest(status=status):
-                self.api.statuses=['ai_requested','file_processing',status]
-                self.fails(f'{status}.*sends the recording again')
-                self.assertEqual((self.pending(),len(self.api.uploads)),([],number))
+                language={'language':'en' if number==1 else 'ja'}
+                self.api.statuses=[status]
+                self.fails(f'{status}.*--discard-pending',options=language)
+                before=len(self.api.calls)
+                self.fails(f'{status}.*--discard-pending',options=language)
+                self.assertEqual(len(self.api.calls),before)
+                self.run_request(language,discard_pending=True)
+                self.assertEqual(len(self.api.uploads),2*number)
+
 
     def test_reads_are_retried_and_a_refused_read_keeps_the_rid(self):
         self.api.answers['poll']=[503,429]

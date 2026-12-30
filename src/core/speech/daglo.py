@@ -31,6 +31,7 @@ LANGUAGES={'ko':'ko-KR','en':'en-US','ja':'ja-JP','zh':'cmn-Hans-CN','de':'de-DE
            'it':'it-IT','nl':'nl-NL','sv':'sv-SE','hi':'hi-IN','ru':'ru-RU','vi':'vi-VN','th':'th-TH',
            'id':'id-ID','fa':'fa-IR','cs':'cs-CZ'}
 FAILED=('input_error','transcript_error','file_error')
+REJECTED=('input_error','file_error')     # about the file itself: sending it again would fail again
 NOTICE='[INFO] Daglo: this upload cannot be deleted, and how long it is kept is not documented.'
 MAY_BE_BILLED='It may have been billed; --discard-pending sends the recording again'
 
@@ -120,6 +121,12 @@ def _tokens(results):
                            'start_ms':None if start is None else round(start*1000),
                            'end_ms':None if end is None else round(end*1000)})
     return tokens
+
+
+def _rejected(status,rid):
+    return ASRResponseError(f'Daglo {status} for request {rid}: Daglo rejected this file, so it is not sent again on '
+                            'its own; it may have been billed. Fix the file, or use --discard-pending to send the '
+                            'same one again')
 
 
 def report_missing_words(result):
@@ -247,6 +254,7 @@ class DagloAdapter(SpeechAdapter):
         language=language_code(options)
         with self._client(timeout) as client:
             pending=self._pending()
+            if pending.get('failed'):raise _rejected(pending['failed'],pending.get('rid'))
             if pending.get('rid'):
                 rid=pending['rid'];print('Resuming Daglo request '+rid,flush=True)
             elif pending:
@@ -275,6 +283,9 @@ class DagloAdapter(SpeechAdapter):
                     except (ValueError,KeyError,TypeError):
                         raise ASRResponseError('Daglo returned an unreadable status; run again to resume') from None
                     if status=='transcribed':break
+                    if status in REJECTED:
+                        self._remember({'rid':rid,'failed':status})
+                        raise _rejected(status,rid)
                     if status in FAILED:
                         self._forget()
                         raise ASRResponseError(f'Daglo {status} for request {rid}; it may have been billed, and running '
