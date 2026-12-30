@@ -117,18 +117,30 @@ def fallback_note(provider,reason,kept=False):
     return note
 
 
+def _whose_labels(note):
+    text=f'화자 표시는 {SERVICES.get(note.get("provider"),note.get("provider"))}가 붙인 것입니다.'
+    if note.get('provider')=='soniox':
+        text+=(' 이 표시는 말하는 사람이 많으면 믿기 어렵습니다(33명이 발언한 회의에서 8명만 구분).'
+               ' Soniox 문서상 녹음당 최대 15명까지 구분합니다.')
+    return text
+
+
+def page_notice(notes):
+    """What a reader of a published transcript should know: one line, without the technical reason or commands."""
+    for note in notes or []:
+        if note.get('code')==FALLBACK and not note.get('kept'):
+            return '[안내] 로컬 화자 분리를 실행하지 못했습니다. '+_whose_labels(note)
+    return None
+
+
 def note_text(note):
     """What a note recorded next to a transcript says to the user."""
     if note.get('code')!=FALLBACK:return NOTE_TEXT.get(note.get('code'),note.get('code'))
     if note.get('kept'):
         return (f'로컬 화자 분리를 실행하지 못했습니다: {note.get("reason")}\n'
                 '  이전에 이 컴퓨터에서 나눈 화자를 그대로 둡니다. 같은 명령을 --force 없이 다시 실행하면 다시 시도합니다.')
-    service=SERVICES.get(note.get('provider'),note.get('provider'))
-    doubt=(' 이 표시는 말하는 사람이 많으면 믿기 어렵습니다(33명이 발언한 회의에서 8명만 구분).'
-           if note.get('provider')=='soniox' else '')
-    if doubt:doubt+=' Soniox 문서상 녹음당 최대 15명까지 구분합니다.'
     return (f'로컬 화자 분리를 실행하지 못했습니다: {note.get("reason")}\n'
-            f'  화자 표시는 {service}가 붙인 것입니다.{doubt}\n'
+            f'  {_whose_labels(note)}\n'
             '  같은 명령을 --force 없이 다시 실행하면 다시 보내지 않고 로컬 분리만 다시 시도합니다. 이 표시를 그대로 쓰려면 '
             f'stages.asr.options.provider_options.{note.get("provider")}.diarizer를 builtin으로 두세요.')
 

@@ -962,6 +962,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 srt_text = srt_path.read_text(encoding='utf-8')
             duration = video_info.get('duration') if not is_local_file and video_info else None
             from datetime import datetime
+            from src.core.speech.gemini import page_notice
             page_id = notion.save_to_notion(
                 title=video_title,
                 url=None if is_local_file else input_path,
@@ -974,6 +975,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 duration=duration,
                 keywords=keywords,
                 created_at=datetime.now().strftime("%Y-%m-%d"),
+                notice=page_notice(asr_notes),
             )
             if page_id:
                 print(f"[NOTION] Saved: https://notion.so/{page_id.replace('-', '')}")

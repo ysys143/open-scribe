@@ -10,7 +10,7 @@ import httpx
 import test_daglo as D
 import test_gemini as T
 import test_soniox as S
-from test_gemini_rerun import Cli
+from test_gemini_rerun import Cli,NotionCli
 from src.core.speech import daglo,gemini,soniox
 from src.core.speech.adapters import ASRResponseError
 from src.core.speech.local import diarization,guard,runtime
@@ -43,6 +43,19 @@ class SonioxCli(Cli):
 
     def files(self):
         return {p.name:(p.read_bytes(),p.stat().st_mtime_ns) for p in self.config.TRANSCRIPT_PATH.iterdir() if p.is_file()}
+
+
+class NotionNoticeTests(SonioxCli,NotionCli):
+    def test_a_page_with_the_services_labels_says_so_without_the_technical_reason(self):
+        self.options=self.LOCAL;self.found=BROKEN;self.run_cli()
+        notice=self.saves[0]['notice']
+        for part in ('Soniox','로컬 화자 분리','믿기 어렵','최대 15명'):self.assertIn(part,notice)
+        for part in ('MPS','--force','stages.asr','\n'):self.assertNotIn(part,notice)
+
+    def test_other_pages_have_no_notice(self):
+        for options in (self.LOCAL,self.BUILTIN):
+            self.options=options;self.run_cli('--force')
+        self.assertEqual([page['notice'] for page in self.saves],[None,None])
 
 
 class SonioxLocalTests(SonioxCli):

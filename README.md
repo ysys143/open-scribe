@@ -349,6 +349,7 @@ scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
 빈 응답의 원문·종료 사유·사용량은 data/model-responses에 남기며 자동 재호출하지 않습니다.
 Notion은 status와 로컬 파일 출처를 올바르게 전달하고 게시 상태를 기록해 결과 불명 요청의 중복
 게시를 막습니다. 후처리 실패는 완료로 기록하지 않습니다.
+로컬 화자 분리를 실행하지 못해 서비스의 화자 표시를 쓴 결과는 Notion 페이지 맨 위에 그렇게 적습니다.
 
 ### 녹취록 배치
 

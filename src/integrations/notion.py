@@ -46,6 +46,7 @@ def save_to_notion(
     created_at: Optional[str] = None,
     status: str = "completed",
     state_path: Optional[Path] = None,
+    notice: Optional[str] = None,
 ) -> Optional[str]:
     """
     Save transcription result to Notion. Returns page ID only after all blocks save.
@@ -53,6 +54,7 @@ def save_to_notion(
     state_path records intent before writes and the page ID before appending.
     An unknown outcome requires reconciliation; it is never automatically retried.
     Callers omitting state_path have no durable retry protection.
+    notice opens the page. It is not part of the receipt: a saved page stays valid when only the notice differs.
     """
     httpx = _get_client()
     if not httpx:
@@ -119,6 +121,9 @@ def save_to_notion(
     # Bind receipts to content and destination so stale results cannot look successful.
     fingerprint = hashlib.sha256(json.dumps({**payload, "children": children}, sort_keys=True).encode()).hexdigest()
     state = {"status": "pending", "page_id": None, "payload_sha256": fingerprint}
+    if notice:
+        children = _text_to_blocks(notice) + children
+        payload["children"] = children[:100]
     client = None
     try:
         if state_path and Path(state_path).exists():
