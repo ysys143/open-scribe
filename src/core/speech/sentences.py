@@ -73,16 +73,17 @@ def _units(items):
     units=[]
     for source,translation,same in blocks:
         runs=[{'speaker':run[0]['speaker'],'tokens':run,'translation':'','same':same} for run in _speaker_runs(source)]
-        cursor=0;orphaned=''
-        for run in _speaker_runs(translation):
+        cursor=len(runs);orphaned=''
+        # A translation trails its source, so pair from the end: latest words first.
+        for run in reversed(_speaker_runs(translation)):
             speaker=run[0]['speaker'];text=''.join(t['text'] for t in run)
-            match=next((i for i in range(cursor,len(runs)) if runs[i]['speaker']==speaker),None)
-            if match is not None:cursor=match+1
+            match=next((i for i in range(cursor-1,-1,-1) if runs[i]['speaker']==speaker),None)
+            if match is not None:cursor=match
             else:match=max((i for i,r in enumerate(runs) if r['speaker']==speaker),default=None)
             if len(runs)==1:match=0
             # With several speakers, a translation nobody matches is not guessed onto one of them.
-            if match is None:orphaned+=text
-            else:runs[match]['translation']+=text
+            if match is None:orphaned=text+orphaned
+            else:runs[match]['translation']=text+runs[match]['translation']
         units.extend(runs)
         if orphaned:units.append({'speaker':None,'tokens':[],'translation':orphaned,'same':False,'orphan':True})
     return units

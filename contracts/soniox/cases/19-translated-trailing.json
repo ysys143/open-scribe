@@ -1,0 +1,23 @@
+{
+  "name": "translated-trailing",
+  "kind": "common",
+  "translated": true,
+  "tokens": [
+    {"text": " Start", "speaker": "1", "start_ms": 0, "end_ms": 100, "translation_status": "original"},
+    {"text": ".", "speaker": "1", "start_ms": 100, "end_ms": 200, "translation_status": "original"},
+    {"text": " Mm", "speaker": "2", "start_ms": 200, "end_ms": 300, "translation_status": "original"},
+    {"text": ".", "speaker": "2", "start_ms": 300, "end_ms": 400, "translation_status": "original"},
+    {"text": " Next", "speaker": "1", "start_ms": 400, "end_ms": 500, "translation_status": "original"},
+    {"text": ".", "speaker": "1", "start_ms": 500, "end_ms": 600, "translation_status": "original"},
+    {"text": " Why", "speaker": "2", "start_ms": 600, "end_ms": 700, "translation_status": "original"},
+    {"text": "?", "speaker": "2", "start_ms": 700, "end_ms": 800, "translation_status": "original"},
+    {"text": " 왜?", "speaker": "2", "start_ms": 0, "end_ms": 100, "translation_status": "translation"}
+  ],
+  "file": [
+    ["1", "Start.", ""],
+    ["2", "Mm.", ""],
+    ["1", "Next.", ""],
+    ["2", "Why?", "왜?"]
+  ],
+  "realtime": null
+}
