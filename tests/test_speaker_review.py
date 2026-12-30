@@ -50,6 +50,12 @@ class WordTests(unittest.TestCase):
             for said in ([token('안녕',0,400),token('하세요',400,900,unknown)],[token('안녕',0,400,unknown),token('하세요',400,900)]):
                 self.assertEqual(speakers(said,[(0,.4,'a'),(.4,.9,'b')]),'bb')
 
+    def test_a_part_without_a_speaker_does_not_hide_a_change_within_the_word_nor_carry_one_into_the_next(self):
+        lengths=lambda *said:[len(word) for word in gemini._by_word([token(text,0,1,who) for text,who in said])]
+        for unknown in (None,'?'):
+            self.assertEqual(lengths(('안녕','1'),('하세요',unknown),('네','2')),[2,1])
+            self.assertEqual(lengths(('네','1'),(' 안녕',unknown),('하세요','2')),[1,2])
+
     def test_a_space_stays_with_the_word_it_opens_when_the_service_changes_speaker(self):
         said=[token('네',0,300),token(' ',300,400),token('뭐',1000,1300,'2')]
         self.assertEqual([len(word) for word in gemini._by_word(said)],[1,2])

@@ -242,7 +242,7 @@ HANGUL=re.compile('[\uac00-\ud7a3]')
 def _by_word(tokens):
     """Tokens can be pieces of a word (Soniox). White space starts a word, and so does another speaker
     heard by the service; punctuation belongs to the word before."""
-    words=[];previous=speaker=None          # the latest token that had letters, and its label
+    words=[];previous=speaker=None          # the latest token that had letters; the latest known label in this word
     for token in tokens:
         text=token.get('text') or ''
         letters=any(character.isalnum() for character in text)
@@ -250,10 +250,12 @@ def _by_word(tokens):
         if (not words or text[:1].isspace() or before.strip() and before[-1:].isspace()
                 or letters and previous is not None and any(c.isalnum() for t in words[-1] for c in t.get('text') or '')
                 and (UNSPACED.search(text) or UNSPACED.search(previous) and not HANGUL.search(text)
-                     or token.get('speaker') not in (None,'?',speaker) and speaker not in (None,'?'))):
-            words.append([token])
+                     or speaker and token.get('speaker') not in (None,'?',speaker))):
+            words.append([token]);speaker=None
         else:words[-1].append(token)
-        if letters:previous,speaker=text,token.get('speaker')
+        if letters:
+            previous=text
+            if token.get('speaker') not in (None,'?'):speaker=token['speaker']
     return words
 
 
