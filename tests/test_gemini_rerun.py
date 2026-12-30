@@ -131,7 +131,7 @@ class Cli(unittest.TestCase):
         self.config.TRANSCRIPT_PATH.mkdir()
         self.api=T.Api();self.addCleanup(self.api.close)
         self.options={'provider_options':None};self.duration=4
-        self.found=None
+        self.found=None;self.notion=False
         for patcher in (patch.object(diarization,'check_diarization'),
                         patch.object(diarization,'diarize',side_effect=self.diarizer)):
             patcher.start();self.addCleanup(patcher.stop)
@@ -155,7 +155,7 @@ class Cli(unittest.TestCase):
              patch.object(gemini,'BASE_URL',self.api.url+'/v1beta'),patch.object(gemini,'UPLOAD_URL',self.api.url+'/upload/v1beta/files'),\
              patch('src.core.speech.audio.get_audio_duration',return_value=self.duration),\
              patch.object(modern,'get_audio_duration',return_value=self.duration),\
-             patch('src.core.presentation.cli.notion.is_configured',return_value=False),contextlib.redirect_stdout(said):
+             patch('src.core.presentation.cli.notion.is_configured',return_value=self.notion),contextlib.redirect_stdout(said):
             self.ok=process_single_video(args.input,args,self.config)
         return said.getvalue()
 
@@ -230,6 +230,86 @@ class CliSpeakerTests(Cli):
         with self.assertRaisesRegex(ASRResponseError,'run the same command again to repeat'):self.run_cli()
         self.found=None;self.run_cli()
         self.assertEqual((self.creates(),self.saved()[2]),(1,'completed'))
+
+
+class OverwriteTests(Cli):
+    """A speaker-only rerun writes over files a person may have edited."""
+    def everything(self,folder):return [p.read_text(encoding='utf-8') for p in folder.iterdir() if p.is_file()]
+
+    def edit(self,path,line):
+        with path.open('a',encoding='utf-8') as stream:stream.write('\n'+line)
+
+    def test_an_edited_transcript_survives_a_rerun_after_repair(self):
+        out=self.config.TRANSCRIPT_PATH
+        self.options={'provider_options':LOCAL};self.run_cli()
+        with sqlite3.connect(self.config.DB_PATH) as db:db.execute('UPDATE transcription_jobs SET url=?',(str(self.audio),))
+        self.repair()                                  # the job now points at the repaired file
+        self.edit(out/'meeting.txt','my first note')
+        self.edit(out/'meeting_diarization.json',' ')
+        evidence=(out/'meeting_diarization.json').read_text(encoding='utf-8')
+        self.options={'provider_options':COMMUNITY};self.run_cli()
+        self.assertTrue(any('my first note' in text for text in self.everything(out)))
+        self.assertIn(evidence,self.everything(out))
+
+    def test_every_edit_is_kept_and_unchanged_files_leave_no_copy(self):
+        out=self.config.TRANSCRIPT_PATH
+        self.config.DOWNLOADS_PATH=self.folder/'downloads'
+        self.options={'provider_options':LOCAL};self.run_cli('--downloads')
+        for note,options in (('first note',{'provider_options':LOCAL,'diarize':False}),('second note',{'provider_options':LOCAL}),
+                             ('third note',{'provider_options':LOCAL,'diarize':False})):
+            self.edit(out/'meeting.txt',note);self.edit(self.config.DOWNLOADS_PATH/'meeting.txt','downloaded '+note)
+            self.options=options;self.run_cli('--downloads')
+        for folder,prefix in ((out,''),(self.config.DOWNLOADS_PATH,'downloaded ')):
+            kept=self.everything(folder)
+            for note in ('first note','second note','third note'):self.assertTrue(any(prefix+note in text for text in kept),prefix+note)
+        before=sorted(out.glob('*_before_*'))
+        self.options={'provider_options':None};self.run_cli()     # needs a paid request: nothing is written
+        self.assertEqual(sorted(out.glob('*_before_*')),before)
+
+
+class NotionTests(Cli):
+    """The page made before the speakers changed is left alone, without paying for keywords again and again."""
+    def setUp(self):
+        super().setUp()
+        self.notion=True;self.keywords=[];self.saves=[];self.summaries=[]
+        def save(**page):
+            self.saves.append(page)
+            state=page['state_path'];content=str(page['transcript'])
+            if state.exists():return 'page' if state.read_text(encoding='utf-8')==content else None
+            state.write_text(content,encoding='utf-8');return 'page'
+        def summarize(text,verbose=False):
+            self.summaries.append(text);return 'summary'
+        for patcher in (patch('src.core.postprocess.keywords.extract_keywords',side_effect=lambda text:self.keywords.append(text) or ['k']),
+                        patch('src.integrations.notion.save_to_notion',side_effect=save),
+                        patch('src.core.presentation.cli.generate_summary',side_effect=summarize)):
+            patcher.start();self.addCleanup(patcher.stop)
+
+    def calls(self):return len(self.keywords),len(self.saves),len(self.summaries)
+
+    def change_speakers(self,*extra):
+        self.options={'provider_options':LOCAL};self.run_cli(*extra)
+        self.assertEqual((self.ok,self.saved()[2]),(True,'completed'))
+        self.options={'provider_options':LOCAL,'diarize':False}
+        return self.run_cli(*extra)
+
+    def test_a_speaker_change_leaves_the_page_and_ends_completed(self):
+        said=self.change_speakers('--summary')
+        self.assertIn('Notion',said);self.assertIn('이전 화자',said)
+        self.assertEqual((self.saved()[2],self.ok),('completed',True))
+        for _ in range(3):self.run_cli('--summary')
+        self.assertEqual(self.calls(),(1,1,1))
+
+    def test_a_job_left_partial_stays_quiet_too(self):
+        self.options={'provider_options':LOCAL};self.run_cli()
+        self.TURNS={**self.TURNS,'channels':2,'channels_used':2}
+        self.options={'provider_options':COMMUNITY}
+        for _ in range(3):self.run_cli()
+        self.assertEqual((self.saved()[2],self.calls()),('partial',(1,1,0)))
+
+    def test_work_asked_for_later_does_not_start_the_keyword_calls(self):
+        self.change_speakers()
+        for _ in range(3):self.run_cli('--summary')                # a summary that was never made
+        self.assertEqual((self.calls(),self.saved()[2]),((1,1,1),'completed'))
 
 
 class RepairTests(Cli):

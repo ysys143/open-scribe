@@ -3,6 +3,7 @@ Command-line interface for Open-Scribe
 """
 
 import argparse
+import hashlib
 import re
 import json
 import os
@@ -59,6 +60,29 @@ def mark_speakers_pending(job):
     try:record=json.loads(status.read_text(encoding='utf-8'))
     except (OSError,ValueError):record={}
     write_json(status,{**record,'speakers':'pending'})
+
+
+def back_up(paths):
+    """Copy each existing file beside itself before a rerun writes over it. An earlier copy is never replaced."""
+    copies=[]
+    for path in paths:
+        if not path.is_file():continue
+        data=path.read_bytes()
+        name=f'{path.stem}_before_{hashlib.sha256(data).hexdigest()[:12]}'
+        target,number=path.with_name(name+path.suffix),1
+        while target.exists() and target.read_bytes()!=data:
+            number+=1;target=path.with_name(f'{name}_{number}{path.suffix}')
+        if not target.exists():
+            target.write_bytes(data)
+            copies.append((path,target))
+    return copies
+
+
+def drop_unchanged(copies):
+    """Remove the copies this run made of files that ended up as they were."""
+    for path,target in copies:
+        if path.is_file() and path.read_bytes()==target.read_bytes():target.unlink()
+        else:print(f'[INFO] 바뀌기 전 파일을 남겼습니다: {target}')
 
 
 def print_notes(notes):
@@ -493,6 +517,11 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             else:
                 print("\n[WARNING] Previous transcription missing, re-transcribing...")
 
+        # A speaker-only rerun replaces files the user may have edited, and leaves a published Notion page alone.
+        copies=[]
+        notion_kept=config.TRANSCRIPT_PATH/f'.notion_job_{job_id}.kept'
+        if args.force:notion_kept.unlink(missing_ok=True)
+
         if not transcription:
             print(f"\nTranscribing with {args.engine}...")
             transcriber = get_transcriber(args.engine, config)
@@ -550,9 +579,12 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             # Save transcription
             transcript_path = config.TRANSCRIPT_PATH / f"{safe_title}.txt"
             if respeaker:
-                # Speaker names written into the old transcript would otherwise be lost.
-                old=Path(existing_job['transcript_path']).read_text(encoding='utf-8')
-                if old!=str(transcription):save_text_file(old,config.TRANSCRIPT_PATH/f'{safe_title}_raw_{digest(old)[:12]}.txt')
+                names=[safe_title+ending for ending in ('.txt','_diarization.json','_asr_status.json','_summary.txt',
+                                                        '_speaker_names.json','.srt','.ko.txt','.ko.srt')]
+                folders=[config.TRANSCRIPT_PATH]+([config.DOWNLOADS_PATH] if args.downloads else [])
+                copies=back_up([folder/name for folder in folders for name in names])
+                if notion.is_configured() or (config.TRANSCRIPT_PATH/f'.notion_job_{job_id}.json').exists():
+                    notion_kept.touch()
             save_text_file(transcription, transcript_path)
             save_context(speaker_path,transcription)
             print(f"\nTranscript saved: {transcript_path}")
@@ -675,7 +707,11 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 print(f"\nTranscript copied to: {download_path}")
 
         # Save to Notion if configured
-        if transcription and transcription.strip() and notion.is_configured():
+        if notion_kept.exists() and notion.is_configured():
+            published=(config.TRANSCRIPT_PATH/f'.notion_job_{job_id}.json').exists()
+            print('\n[NOTION] 화자를 다시 나눈 작업이라 Notion과 키워드 추출을 건너뜁니다. '
+                  +('기존 Notion 페이지는 이전 화자 표시를 그대로 둡니다.' if published else 'Notion에는 보내지 않았습니다.'))
+        elif transcription and transcription.strip() and notion.is_configured():
             print("\n[NOTION] Saving to Notion...")
             from src.core.postprocess.keywords import extract_keywords
             keyword_source = summary_text or transcription
@@ -712,6 +748,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         if transcription and transcription.strip():  # Check for non-empty transcription
             write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language, speakers_made, asr_notes))
             db.update_job_status(job_id, 'partial' if asr_issues or failed_stages else 'completed', str(transcript_path), summary_text)
+
+        drop_unchanged(copies)
 
         # Clean up temp audio if not keeping
         if not is_local_file and not asr_issues and not failed_stages and not args.audio and audio_file and Path(audio_file).exists():
