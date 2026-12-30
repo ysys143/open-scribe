@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 
 from src.core.speech.adapters import SpeechAdapter
-from src.core.speech.local import diarization, runtime
+from src.core.speech.local import chunks, diarization, runtime
 from src.core.speech.local.engines import ENGINES, check_language
 from src.core.speech.local.merge import spaced_words
 
@@ -27,6 +27,8 @@ class LocalAdapter(SpeechAdapter):
         engine = ENGINES[model]
         value = {'checkpoint': engine.checkpoint, 'revision': engine.revision,
                  'runtime': runtime.fingerprint(engine.name)}
+        if engine.runtime == 'whisper':
+            value['chunk_seconds'] = [chunks.MIN_SECONDS, chunks.MAX_SECONDS]
         if diarize:
             value['diarization'] = diarization.result_identity(diarization.diarization_options(options))
         return value
@@ -37,10 +39,8 @@ class LocalAdapter(SpeechAdapter):
             audio = Path(temporary) / 'audio.wav'
             diarization.decode_audio(Path(path), audio)
             print(f'[{model}] transcribing on this machine', flush=True)
-            data = runtime.run_worker(
-                engine.name, self.worker_command(engine, record),
-                {'audio': str(audio), 'language': language, 'checkpoint': engine.checkpoint,
-                 'revision': engine.revision, 'setup': record})
+            data = runtime.run_worker(engine.name, self.worker_command(engine, record),
+                                      self.worker_request(engine, record, audio, language))
         words = data.get('words') or []
         if data.get('text', '').strip() and not words:
             raise runtime.LocalRuntimeError(f'{model} returned text without word times')
@@ -54,6 +54,13 @@ class LocalAdapter(SpeechAdapter):
             if found['speaker_limit_reached']:
                 result['speaker_limit_reached'] = True
         return result
+
+    def worker_request(self, engine, record, audio, language):
+        request = {'audio': str(audio), 'language': language, 'checkpoint': engine.checkpoint,
+                   'revision': engine.revision, 'setup': record}
+        if engine.runtime == 'whisper':
+            request['chunks'] = chunks.quiet_chunks(audio)
+        return request
 
     def worker_command(self, engine, record):
         if engine.runtime == 'apple':

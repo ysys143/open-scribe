@@ -8,10 +8,11 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import wave
 
 from src.core.providers.models import ASR_MODELS
 from src.core.speech.adapters import ASRResponseError, policy, single_request
-from src.core.speech.local import diarization, runtime
+from src.core.speech.local import chunks, diarization, runtime
 from src.core.speech.local.engines import ENGINES, TINYASR_PACKS, check_language, tinyasr_pack
 from src.core.speech.local.merge import assign_speakers, spaced_words
 
@@ -45,6 +46,29 @@ class MergeTests(unittest.TestCase):
         text, words = spaced_words('entirely different', [word(' hello', 0, 1), word('there', 1, 2)])
         self.assertEqual(text, 'hello there')
         self.assertEqual([w['text'] for w in words], ['hello', ' there'])
+
+
+class ChunkTests(unittest.TestCase):
+    def test_cuts_fall_on_the_quietest_point_of_the_allowed_window(self):
+        energies = [100] * 100
+        for quiet in range(58, 68):
+            energies[quiet] = 0
+        energies[20] = 0  # quieter earlier, but before the minimum length
+        pieces = chunks.cut_points(energies, 40, 75)
+        self.assertEqual(pieces, [(0, 63), (63, 100)])
+
+    def test_pieces_cover_the_recording_and_stay_within_the_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'a.wav'
+            with wave.open(str(path), 'wb') as audio:
+                audio.setnchannels(1)
+                audio.setsampwidth(2)
+                audio.setframerate(16000)
+                audio.writeframes(b'\x10\x00' * 16000 * 40 + b'\x00\x00' * 7)
+            found = chunks.quiet_chunks(path)
+        self.assertEqual((found[0][0], found[-1][1]), (0, (16000 * 40 + 7) / 16000))
+        self.assertTrue(all(a[1] == b[0] for a, b in zip(found, found[1:])))
+        self.assertTrue(all(end - start <= chunks.MAX_SECONDS + 0.01 for start, end in found))
 
 
 class CapabilityTests(unittest.TestCase):
@@ -103,6 +127,7 @@ class RequestTests(unittest.TestCase):
         with patch.object(runtime, 'ready', side_effect=ready), \
              patch.object(runtime, 'run_worker', side_effect=self.worker), \
              patch.object(diarization, 'decode_audio'), \
+             patch.object(chunks, 'quiet_chunks', return_value=[[0, 2]]), \
              patch.object(diarization, 'load_settings', return_value={'paths': {'transcript': str(self.root / 'out')}}), \
              patch('src.core.speech.audio.get_audio_duration', return_value=2), \
              contextlib.redirect_stdout(io.StringIO()):

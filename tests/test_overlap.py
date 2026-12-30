@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from src.core.speech.adapters import SpeechAdapter, assemble, single_request
 from src.core.speech.labels import friendly_speakers, replace_names
-from src.core.speech.local import diarization, runtime
+from src.core.speech.local import chunks, diarization, runtime
 from src.core.speech.overlap import MARK, overlap_intervals
 
 
@@ -141,6 +141,7 @@ class LocalEngineOverlapTests(unittest.TestCase):
             with patch.object(runtime, 'ready', return_value={'model': 'm'}), \
                  patch.object(runtime, 'run_worker', side_effect=worker), \
                  patch.object(diarization, 'decode_audio'), \
+                 patch.object(chunks, 'quiet_chunks', return_value=[[0, 4]]), \
                  patch.object(diarization, 'load_settings', return_value={'paths': {'transcript': folder + '/out'}}), \
                  patch('src.core.speech.audio.get_audio_duration', return_value=4), \
                  contextlib.redirect_stdout(io.StringIO()):
