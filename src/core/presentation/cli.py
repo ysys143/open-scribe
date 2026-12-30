@@ -635,7 +635,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             transcriber = get_transcriber(args.engine, config)
 
             if not transcriber.is_available():
-                print(f"Error: {args.engine} is not available. Check configuration.")
+                reason=transcriber.missing_key() if hasattr(transcriber,'missing_key') else 'check configuration'
+                print(f"Error: {args.engine} is not available: {reason}.")
                 db.update_job_status(job_id, 'failed')
                 return False
 

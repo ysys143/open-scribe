@@ -5,7 +5,7 @@ import math
 import subprocess
 import tempfile
 from src.core.speech.transcribers.base import BaseTranscriber
-from src.core.providers.models import ASR_MODELS, credential, post, route, stage
+from src.core.providers.models import ASR_MODELS, credential, post, route, settings, stage
 from src.core.speech.audio import get_audio_duration, format_timestamp
 
 
@@ -23,12 +23,19 @@ class ModernTranscriber(BaseTranscriber):
         preferred=stage('asr').get('provider','auto')
         if self.selected.startswith(('local/','google/','daglo/')) or preferred in ('local','gemini','daglo'):return 'auto'
         return preferred
-    def is_available(self):
+    def _provider(self):
         from src.core.speech.adapters import policy
-        spec,provider,_=policy(self.selected,stage('asr').get('options',{}),self._preferred())
+        _,provider,_=policy(self.selected,stage('asr').get('options',{}),self._preferred())
+        return route(self.selected)[0] if provider=='auto' else provider
+    def is_available(self):
+        provider=self._provider()
         # A missing local runtime is reported by the transcription itself, with the command that fixes it.
-        if provider=='local':return True
-        return bool(credential(route(self.selected)[0] if provider=='auto' else provider))
+        return provider=='local' or bool(credential(provider))
+    def missing_key(self):
+        provider=self._provider()
+        name=settings().get('providers',{}).get(provider,{}).get('api_key_env') or provider.upper()+'_API_KEY'
+        return (f'no key for {provider}: set providers.{provider}.api_key_file in settings.json to a file with {name}, '
+                f'or the environment variable {name}. --engine selects another engine')
     def transcribe(self,audio_path,stream=False,return_timestamps=False,**kwargs):
         if not self.validate_audio_file(audio_path):raise ValueError('audio file is missing')
         duration=get_audio_duration(audio_path)
