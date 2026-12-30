@@ -58,9 +58,13 @@ def language_code(options):
 
 
 def cache_identity(options,speakers):
-    """Only what changes the paid request or what it keeps."""
+    """Only what changes the paid request or what it keeps.
+
+    Daglo is asked for its labels also when this machine separates the speakers: same price, and they are what
+    is left when it cannot.
+    """
     identity={'language':language_code(options)}
-    if speakers and not local_diarization(options,'daglo'):identity['speakers']='builtin'
+    if speakers:identity['speakers']='builtin'
     return identity
 
 
@@ -85,7 +89,7 @@ def prepare(options,diarize,duration,source,root):
         try:check_diarization(options)
         except (ASRResponseError,RuntimeError,ValueError) as error:
             raise ASRResponseError(f'{error}. provider_options.daglo.diarizer is local; nothing was sent') from None
-    return DagloAdapter(Path(root)/'pending.json',diarize and not local)
+    return DagloAdapter(Path(root)/'pending.json',diarize)
 
 
 def _seconds(value):

@@ -369,11 +369,12 @@ class LocalSpeakerTests(Case):
         self.assertEqual(len(self.api.uploads),1)
         self.assertEqual(str(result),'[00:00] 화자 1: 안녕하세요.\n[00:01] 화자 2: 네, 반갑습니다.')
 
-    def test_local_from_the_start_asks_daglo_for_no_speakers(self):
+    def test_local_from_the_start_still_asks_daglo_for_its_speakers(self):
         with patch('src.core.speech.local.diarization.check_diarization',side_effect=lambda options:{}),\
              patch('src.core.speech.local.diarization.diarize',return_value=self.FOUND):
             self.assertIn('화자 2',self.run_request(self.LOCAL))
-        self.assertEqual(self.api.config(),{'language':'ko-KR'})
+        # Same price, and they are what is left when this machine cannot separate the speakers.
+        self.assertEqual(self.api.config(),{'language':'ko-KR','speakerDiarization':{'enable':True}})
 
 
 class CliTests(Case):

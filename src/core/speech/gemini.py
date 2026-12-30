@@ -100,12 +100,36 @@ def speakers_for(model,options,enabled,duration):
 LOCAL_SPEAKERS='local-speakers.json'
 RUN='speakers.json'            # who was to separate the speakers in the last run over a cached response, and what was done
 OVER_LIMIT_NOTE={'code':'speakers_skipped_over_15_minutes'}
+FALLBACK='local_speakers_fallback'
+SERVICES={'soniox':'Soniox','daglo':'Daglo','gemini':'Gemini'}
 NOTE_TEXT={OVER_LIMIT_NOTE['code']:'15분을 넘는 녹음이라 화자 없이 전사했습니다. 화자가 필요하면 '
            'stages.asr.options.provider_options.gemini.diarizer를 local로 두세요.'}
 
 
 class SpeakerStepError(ASRResponseError):
     """The transcript is paid for and saved; only separating the speakers on this machine failed."""
+
+
+def fallback_note(provider,reason):
+    return {'code':FALLBACK,'provider':provider,'reason':reason}
+
+
+def note_text(note):
+    """What a note recorded next to a transcript says to the user."""
+    if note.get('code')!=FALLBACK:return NOTE_TEXT.get(note.get('code'),note.get('code'))
+    service=SERVICES.get(note.get('provider'),note.get('provider'))
+    doubt=(' 이 표시는 말하는 사람이 많으면 믿기 어렵습니다(33명이 발언한 회의에서 8명만 구분).'
+           if note.get('provider')=='soniox' else '')
+    return (f'로컬 화자 분리를 실행하지 못했습니다: {note.get("reason")}\n'
+            f'  화자 표시는 {service}가 붙인 것입니다.{doubt}\n'
+            '  같은 명령을 --force 없이 다시 실행하면 다시 보내지 않고 로컬 분리만 다시 시도합니다. 이 표시를 그대로 쓰려면 '
+            f'stages.asr.options.provider_options.{note.get("provider")}.diarizer를 builtin으로 두세요.')
+
+
+def short_reason(error):
+    """The first and the last line of a failure: what failed, and what the worker said."""
+    lines=[line.strip() for line in str(error).splitlines() if line.strip()] or [type(error).__name__]
+    return ' '.join(dict.fromkeys((lines[0],lines[-1])))[:300]
 
 
 class NeedsPayment(ASRResponseError):
@@ -115,7 +139,7 @@ class NeedsPayment(ASRResponseError):
 def speaker_setting(options,model=None):
     """What was asked about speakers, as recorded next to a transcript: a change means doing that step again."""
     if options.get('diarize') is False:return 'off'
-    provider='daglo' if str(model).startswith('daglo/') else 'gemini'
+    provider=next((name for name in ('daglo','soniox') if str(model).startswith(name+'/')),'gemini')
     if not str(model).startswith('local/') and not local_diarization(options,provider):return 'builtin'
     from src.core.speech.local.diarization import diarization_options
     return 'local '+json.dumps(diarization_options(options),sort_keys=True)
@@ -140,8 +164,10 @@ def speakers_changed(recorded,options,model=None):
     return True,None
 
 
-def record_run(folder,options,made,model=None):
-    write_json(Path(folder)/RUN,{'setting':speaker_setting(options,model),'made':made})
+def record_run(folder,options,made,model=None,reason=None):
+    record={'setting':speaker_setting(options,model),'made':made}
+    if reason:record['reason']=reason
+    write_json(Path(folder)/RUN,record)
 
 
 def stored(folder,name):
@@ -173,8 +199,10 @@ def add_local_speakers(path,options,saved,refresh=False,transcript='Gemini trans
     try:found=diarize(path,options,refresh=refresh)
     except (ASRResponseError,RuntimeError,ValueError,OSError,subprocess.SubprocessError) as error:
         again='run the same command again'+(' without --force' if refresh else '')
-        raise SpeakerStepError(f'Local diarization failed: {error}. The {transcript} is saved; {again} '
-                               'to repeat only this step, or set stages.asr.options.diarize to false') from None
+        failure=SpeakerStepError(f'Local diarization failed: {error}. The {transcript} is saved; {again} '
+                                 'to repeat only this step, or set stages.asr.options.diarize to false')
+        failure.reason=short_reason(error)
+        raise failure from None
     full='channels' in found and found.get('channels_used',0)>=found['channels']
     if full:
         print(f'[WARN] {chosen["diarizer"]} used all {found["channels"]} speaker channels; speakers beyond that are merged. '
@@ -186,13 +214,22 @@ def add_local_speakers(path,options,saved,refresh=False,transcript='Gemini trans
 
 
 def apply_local_speakers(tokens,turns):
-    """Give the transcribed words their local speakers, before any layout. Words without a time stay unknown."""
+    """Give the transcribed words their local speakers, before any layout. Words without a time stay unknown.
+
+    A translation has no times of its own: it follows the latest words the service gave the same label.
+    """
     from src.core.speech.local.merge import assign_speakers
-    timed=[t for t in tokens if t['start_ms'] is not None]
+    spoken=[t for t in tokens if t.get('translation_status')!='translation']
+    timed=[t for t in spoken if t.get('start_ms') is not None]
     words=assign_speakers([{'start':t['start_ms']/1000,
-                            'end':(t['end_ms'] if t['end_ms'] is not None else t['start_ms'])/1000} for t in timed],turns)
-    for token in tokens:token['speaker']='?' if turns else None
+                            'end':(t['end_ms'] if t.get('end_ms') is not None else t['start_ms'])/1000} for t in timed],turns)
+    service=[t.get('speaker') for t in tokens]
+    for token in spoken:token['speaker']='?' if turns else None
     for token,word in zip(timed,words):token['speaker']=word['speaker']
+    heard={};latest=None
+    for token,label in zip(tokens,service):
+        if token.get('translation_status')=='translation':token['speaker']=heard.get(label,latest)
+        else:heard[label]=latest=token['speaker']
     return tokens
 
 
@@ -209,17 +246,20 @@ def replayed(contract,raws,cache):
             raws=[(index,{**raw,'local_speakers':local}) for index,raw in raws]
         return raws,True
     strip=without_labels
-    if contract.get('provider')=='daglo':from src.core.speech.daglo import without_labels as strip
+    provider=contract.get('provider')
+    if provider=='daglo':from src.core.speech.daglo import without_labels as strip
+    elif provider=='soniox':from src.core.speech.soniox import without_labels as strip
     elif contract['model']!=FILE_MODEL:return raws,False
     made=(stored(cache,RUN) or {}).get('made')
-    if made in ('off','over_limit'):return raws,False
-    if contract.get('options',{}).get('speakers')=='builtin':return raws,True
-    # The request did not ask Gemini for speakers: whatever labels it sent are not shown.
-    raws=[(index,strip(raw)) for index,raw in raws]
+    if made in ('off','over_limit') and provider!='soniox':return raws,False
+    # Soniox is always asked for its labels; so are Daglo and Gemini unless the identity says otherwise.
+    labelled=provider=='soniox' or contract.get('options',{}).get('speakers')=='builtin'
+    if labelled and made!='local':return raws,True
     local=stored(cache,LOCAL_SPEAKERS)
     if local and {'turns','overlaps','speaker_limit_reached'}<=set(local):
         return [(index,{**raw,'local_speakers':local}) for index,raw in raws],True
-    return raws,made=='local'
+    # Without the local result the service's labels are not passed off as it.
+    return [(index,strip(raw)) for index,raw in raws],labelled or made=='local'
 
 
 def cache_identity(model,options,speakers):

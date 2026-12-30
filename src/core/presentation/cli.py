@@ -169,9 +169,32 @@ def drop_unchanged(copies):
         else:print(f'[INFO] 바뀌기 전 파일을 남겼습니다: {target}')
 
 
+def stage_options():
+    from src.core.providers.models import stage
+    return stage('asr').get('options',{})
+
+
+def record_speakers(job,speakers,notes):
+    """Change only what the status record says about speakers; the files may carry the user's edits."""
+    path=Path(job['transcript_path'])
+    status=path.with_name(path.stem+'_asr_status.json')
+    try:before=json.loads(status.read_text(encoding='utf-8'))
+    except (OSError,ValueError):before={}
+    record={key:value for key,value in before.items() if key!='notes'}
+    record['speakers']=speakers
+    if notes:record['notes']=notes
+    if record!=before:write_json(status,record)
+
+
+def accept_service_labels(job):
+    """The labels left by a failed local step are now what was asked for."""
+    record_speakers(job,'builtin',None)
+    print('\n[INFO] 저장된 전사의 서비스 화자 표시를 그대로 씁니다.')
+
+
 def print_notes(notes):
-    from src.core.speech.gemini import NOTE_TEXT
-    for note in notes or []:print('[INFO] '+NOTE_TEXT.get(note['code'],note['code']))
+    from src.core.speech.gemini import FALLBACK,note_text
+    for note in notes or []:print(('[WARN] ' if note['code']==FALLBACK else '[INFO] ')+note_text(note))
 
 
 def asr_status_record(text_sha256,issues,cache_path,translation_target,language=None,speakers=None,notes=None):
@@ -482,7 +505,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
     # A run stopped after its response arrived leaves a saved transcript older than that response.
     unfinished = None
-    if (args.engine.startswith(('local/','daglo/','google/gemini-transcribe-1')) and not args.force and existing_job
+    if (args.engine.startswith(('local/','daglo/','soniox/','google/gemini-transcribe-1')) and not args.force and existing_job
             and existing_job.get('transcription_completed') and Path(existing_job.get('transcript_path') or '').is_file()):
         unfinished = unfinished_response(existing_job)
 
@@ -496,22 +519,32 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         print(f"\n[INFO] 저장된 전사의 언어가 {language}가 아니어서 다시 전사합니다")
         retranslate = True
 
-    # Gemini file model, Daglo and on-device engines: speakers can be redone without sending or recognising again.
+    # Gemini file model, Soniox, Daglo and on-device engines: speakers can be redone without sending or recognising again.
     from src.core.speech import gemini
     respeaker = False
-    if ((args.engine == gemini.FILE_MODEL or args.engine.startswith(('local/','daglo/'))) and not args.force and not retranslate and existing_job
+    made = None
+    if ((args.engine == gemini.FILE_MODEL or args.engine.startswith(('local/','daglo/','soniox/'))) and not args.force and not retranslate and existing_job
             and existing_job.get('transcription_completed') and Path(existing_job.get('transcript_path') or '').is_file()):
         made = saved_status(existing_job,'speakers')
         if unfinished:
             respeaker = True
             explain_unfinished(existing_job,args,config.TRANSCRIPT_PATH/f'.notion_job_{existing_job["id"]}.json')
+        elif args.engine.startswith('soniox/') and not (made and made.startswith(('local ','fallback'))):
+            # Soniox jobs made before local speakers existed hold the service's labels and no record of it.
+            from src.core.providers.models import stage
+            options=stage('asr').get('options',{})
+            respeaker = options.get('diarize') is not False and gemini.local_diarization(options,'soniox')
+            if respeaker:
+                print('\n[INFO] 로컬 화자 분리를 골랐으므로 저장된 전사 응답으로 화자 단계만 다시 합니다 (요약은 다시 만들지 않습니다)')
+        elif made=='fallback' and gemini.speaker_setting(stage_options(),args.engine)=='builtin':
+            accept_service_labels(existing_job)
         elif made:
             from src.core.providers.models import stage
             respeaker, former = gemini.speakers_changed(made,stage('asr').get('options',{}),args.engine)
             if former:
                 print(f'\n[INFO] 이 작업의 화자는 {former[0]}로 나눴고 지금 기본값은 {former[1]}입니다. 다시 나누려면 '
                       'stages.asr.options.provider_options.local.diarizer를 지정하세요 (저장한 전사를 씁니다).')
-            if respeaker and made == 'pending':
+            if respeaker and made in ('pending','fallback'):
                 print('\n[INFO] 끝내지 못한 화자 단계를 저장된 전사 응답으로 다시 합니다 (요약은 다시 만들지 않습니다)')
             elif respeaker:
                 print('\n[INFO] 화자 설정이 바뀌어 저장된 전사 응답으로 화자 단계만 다시 합니다 (요약은 다시 만들지 않습니다)')
@@ -592,7 +625,9 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
         translation_target=None;recorded_language=None  # the language the saved transcript was heard in
         speakers_made=None;asr_notes=[]
-        if existing_job and existing_job.get('transcription_completed') and not args.force and not retranslate and not respeaker:
+        def load_saved(quiet=False):
+            nonlocal transcription,transcript_path,speaker_path,asr_status_path,translation_target,recorded_language
+            nonlocal speakers_made,asr_notes,asr_issues,asr_cache
             if existing_job.get('transcript_path') and Path(existing_job['transcript_path']).exists():
                 print("\n[CACHE] 저장된 전사 결과 사용")
                 transcript_path = Path(existing_job['transcript_path'])
@@ -607,7 +642,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                         translation_target=status_record.get('translation_target')
                         recorded_language=status_record.get('language')
                         speakers_made=status_record.get('speakers');asr_notes=status_record.get('notes',[])
-                        print_notes(asr_notes)
+                        if not quiet:print_notes(asr_notes)
                         asr_issues=status_record.get('issues',[]);asr_cache=status_record.get('cache_path')
                         if asr_issues:
                             from src.core.speech.checkpoint import ASRResult
@@ -625,12 +660,16 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             else:
                 print("\n[WARNING] Previous transcription missing, re-transcribing...")
 
+        if existing_job and existing_job.get('transcription_completed') and not args.force and not retranslate and not respeaker:
+            load_saved()
+
         # A speaker-only rerun replaces files the user may have edited, and leaves a published Notion page alone.
         copies=[]
         notion_kept=config.TRANSCRIPT_PATH/f'.notion_job_{job_id}.kept'
         if args.force:notion_kept.unlink(missing_ok=True)
 
-        if not transcription:
+        fresh=not transcription
+        if fresh:
             print(f"\nTranscribing with {args.engine}...")
             transcriber = get_transcriber(args.engine, config)
 
@@ -645,12 +684,15 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                              'language':getattr(args,'language',None)}
                             if isinstance(transcriber,ModernTranscriber) else {})
             local_engine=args.engine.startswith('local/')
-            if (refresh_kwargs and (local_engine or args.engine.startswith('daglo/') or args.engine==gemini.FILE_MODEL)
+            if (refresh_kwargs and (local_engine or args.engine.startswith(('daglo/','soniox/')) or args.engine==gemini.FILE_MODEL)
                     and existing_job and existing_job.get('transcription_completed') and existing_job.get('transcript_path')):
                 refresh_kwargs['on_response']=lambda response,data:note_new_response(
                     existing_job,response,data,language)
             if respeaker:
                 refresh_kwargs['cached_only']=True
+                # A translation asked for on the command line is part of what the saved response is found under.
+                if args.engine.startswith('soniox/') and not translate_to:
+                    refresh_kwargs['translation_target']=saved_translation_target(existing_job)
                 # The saved result is found under the language it was made with, also one given only on the command line.
                 if args.engine.startswith(('local/','daglo/')) and not language:
                     language=unfinished['language'] if unfinished else saved_status(existing_job,'language')
@@ -700,6 +742,23 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 db.update_job_status(job_id, 'failed')
                 return False
 
+            # A speaker rerun that fell back brings nothing the saved transcript does not have: leave the files.
+            keep=(respeaker and not unfinished and speakers_made=='fallback'
+                  and (made is None or made in ('builtin','fallback') or made.startswith('local ')))
+            if keep:
+                fresh,notes=False,asr_notes
+                load_saved(quiet=True)
+                # An earlier local result stays on record as it was, so that the next run tries again.
+                if made is None or made in ('builtin','fallback'):
+                    speakers_made,asr_notes='fallback',notes
+                    record_speakers(existing_job,speakers_made,asr_notes)
+                print(f'\n[INFO] 저장된 전사와 파일을 그대로 둡니다: {transcript_path}')
+                respeaker=False
+                if ((not args.summary or existing_job['summary_completed']) and (not args.srt or existing_job.get('srt_completed'))
+                        and (not args.translate or existing_job.get('translation_path')) and existing_job['status']=='completed'):
+                    return True
+
+        if fresh:
             # Save transcription
             transcript_path = config.TRANSCRIPT_PATH / f"{safe_title}.txt"
             if respeaker:
@@ -881,7 +940,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             report_waiting()
 
         # Clean up temp audio if not keeping
-        if not is_local_file and not asr_issues and not failed_stages and not args.audio and audio_file and Path(audio_file).exists():
+        if (not is_local_file and not asr_issues and not failed_stages and speakers_made!='fallback' and not args.audio
+                and audio_file and Path(audio_file).exists()):
             try:
                 Path(audio_file).unlink()
             except OSError:
