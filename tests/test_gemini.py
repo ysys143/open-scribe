@@ -320,6 +320,12 @@ class LiveTests(Case):
         self.assertEqual(b''.join(live.audio[:1]+live.audio[2:]),pcm(self.source))
         self.assertEqual(self.all_said(result),self.heard())
 
+    def test_changing_the_send_speed_still_resumes(self):
+        live=self.mock(Live());live.drop_at=(1,7)
+        with self.assertRaises(ASRResponseError):self.run_request(LIVE,live)
+        self.run_request(LIVE,live,{'provider_options':{'gemini':{'send_speed':25}}})
+        self.assertEqual(len(live.audio),4)                       # 1 kept, 1 lost, 2 more
+
     def test_stopped_forced_run_keeps_its_finished_parts(self):
         live=self.mock(Live())
         self.run_request(LIVE,live)

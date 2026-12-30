@@ -41,6 +41,17 @@ def options_for(options):
     return (options.get('provider_options') or {}).get('gemini',{})
 
 
+def cache_identity(options):
+    """How fast or how long to wait does not change the result, so it must not orphan paid work."""
+    identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
+    if 'provider_options' in identity:
+        providers=dict(identity['provider_options'] or {})
+        kept={k:v for k,v in providers.pop('gemini',{}).items() if k!='send_speed'}
+        if kept:providers['gemini']=kept
+        identity['provider_options']=providers or None
+    return identity
+
+
 def prepare(model,options,diarize,duration,root):
     """Check the documented limits before anything is sent, and return the model's adapter."""
     if model!=FILE_MODEL:

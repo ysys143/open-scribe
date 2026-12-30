@@ -145,7 +145,9 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         if duration>MAX_SECONDS:raise ASRResponseError('Input exceeds the Soniox 300 minute limit; not split')
         # A longer wait must still find the pending job, so it is not part of the cache identity.
         identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
-    elif provider=='gemini':identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
+    elif provider=='gemini':
+        from src.core.speech.gemini import cache_identity
+        identity=cache_identity(options)
     cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'})
     if provider=='soniox':
         adapter=SonioxAdapter(cache.root/'pending.json');adapter.tidy(cache.root/'0.json')

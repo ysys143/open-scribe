@@ -183,7 +183,8 @@ scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
   지점에서 잘라 조각마다 새 연결을 쓰고, 끝난 조각은 저장합니다. 연결이 끊기면 자동으로 다시 보내지 않으며 같은
   명령을 실행하면 끊긴 조각부터 이어갑니다.
 - 번역 음성은 기본적으로 버립니다. `stages.asr.options.provider_options.gemini.save_translated_audio: true`면 캐시
-  폴더에 `translated.wav`로 저장합니다. `send_speed`(기본 1)는 전송 속도 배수입니다.
+  폴더에 `translated.wav`로 저장합니다. `send_speed`(기본 1)는 전송 속도 배수입니다. 번역은 원문보다 늦게 오므로 조각마다
+  끝에 무음 6초를 덧보냅니다(그만큼 과금).
 - 번역 모델의 문단 시각은 근삿값입니다. 원문과 번역은 도착 순서로 짝지어지므로 문장 단위로 정확히 대응하지 않을 수
   있습니다.
 - 실제 호출 점검(과금): `scripts/gemini_live_check.py`. 합성 음성만 보내며 `--cap`(기본 $0.9)을 넘기지 않습니다.
