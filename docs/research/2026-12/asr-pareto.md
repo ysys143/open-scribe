@@ -13,7 +13,7 @@ runs described in `docs/local-engines.md`, and Cohere Transcribe 2 was also run 
   assumes a fully used machine and leaves out clearing other work from the machine, idle time and minimum rental periods, so
   it flatters the local points.
 - One run per condition. The meeting's reference is edited text, so its error rates are high for every system.
-- OpenAI is `openai/gpt-transcribe`, the default model of `scr`, sent the way `scr` sends it: pieces of 30 seconds, with the
+- OpenAI is `openai/gpt-transcribe`, the default model of `scr` when this was measured, sent the way `scr` sends it: pieces of 30 seconds, with the
   language given. It returns neither speakers nor word times, so it is in the first column only. Error rates: meeting CER 12.1,
   English excerpts WER 25.9, whole English meeting WER 36.1, Korean composites CER 7.1. In the whole English meeting 2 of 72
   pieces came back empty and count as errors. 209.6 minutes at $0.0045 a minute, $0.94. Whether longer pieces do better was

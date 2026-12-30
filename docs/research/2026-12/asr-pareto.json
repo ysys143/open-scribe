@@ -78,7 +78,7 @@
      "kind": "local"
     },
     {
-     "name": "OpenAI (기본값)",
+     "name": "OpenAI",
      "krw_per_hour": 359.91,
      "low": 359.91,
      "high": 359.91,
@@ -230,7 +230,7 @@
      "kind": "local"
     },
     {
-     "name": "OpenAI (기본값)",
+     "name": "OpenAI",
      "krw_per_hour": 359.91,
      "low": 359.91,
      "high": 359.91,
@@ -398,7 +398,7 @@
      "kind": "local"
     },
     {
-     "name": "OpenAI (기본값)",
+     "name": "OpenAI",
      "krw_per_hour": 359.91,
      "low": 359.91,
      "high": 359.91,
@@ -542,7 +542,7 @@
      "kind": "api"
     },
     {
-     "name": "OpenAI (기본값)",
+     "name": "OpenAI",
      "krw_per_hour": 359.91,
      "low": 359.91,
      "high": 359.91,
