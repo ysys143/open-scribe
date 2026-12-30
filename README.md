@@ -158,6 +158,36 @@ Soniox가 거절한 삭제(처리 중인 전사)는 다음 Soniox 실행에서 �
 Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄로 붙습니다. 저장된 전사에 그 언어의 번역이 없는데
 `--translate-to`를 주면 다시 전사합니다(유료). `--translate`(LLM 번역 파일)와는 별개라 둘을 함께 쓸 필요는 없습니다.
 
+### Gemini
+
+`providers.gemini.api_key_file`과 `GEMINI_API_KEY` 변수 참조를 씁니다. 모두 Gemini API를 직접 호출합니다.
+
+| `--engine` | 방식 | 결과 | 정가(오디오 1분, 2026-12-30) |
+|---|---|---|---|
+| `google/gemini-transcribe-1` | 파일 전체 | 단어 시각, 화자 최대 8명. 최대 8시간 | 약 $0.0032 |
+| `google/gemini-transcribe-live-1` | Live API | 발화 단위 시각, 화자 분리 없음 | 약 $0.0064 |
+| `google/gemini-4-live-translate` | Live API | 원문과 `→` 번역. `--translate-to` 필수 | 약 $0.0368 |
+
+```sh
+scr meeting.m4a --engine google/gemini-transcribe-1
+scr meeting.m4a --engine google/gemini-transcribe-live-1
+scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
+```
+
+- 화자 분리는 15분 이하만 됩니다. 더 긴 파일은 아무것도 보내기 전에 오류로 멈춥니다. 화자 없이 전사하려면
+  `stages.asr.options.diarize`를 false로 두고, 화자가 필요하면 Soniox나 Scribe를 씁니다.
+- 파일 모델은 올리기, 백그라운드 작업 생성, 상태 조회, 결과 저장 뒤 원격 파일과 작업 삭제 순서입니다. 끊기면 같은
+  명령으로 이어받습니다. 생성 요청의 응답을 못 받은 경우는 다시 보내지 않으며, `--discard-pending`을 줘야 다시
+  보냅니다(과금될 수 있음).
+- Live 모델은 파일을 실시간 속도로 보내므로 녹음 길이만큼 걸립니다. 전사는 5분, 번역은 15분 이하 조각을 조용한
+  지점에서 잘라 조각마다 새 연결을 쓰고, 끝난 조각은 저장합니다. 연결이 끊기면 자동으로 다시 보내지 않으며 같은
+  명령을 실행하면 끊긴 조각부터 이어갑니다.
+- 번역 음성은 기본적으로 버립니다. `stages.asr.options.provider_options.gemini.save_translated_audio: true`면 캐시
+  폴더에 `translated.wav`로 저장합니다. `send_speed`(기본 1)는 전송 속도 배수입니다.
+- 번역 모델의 문단 시각은 근삿값입니다. 원문과 번역은 도착 순서로 짝지어지므로 문장 단위로 정확히 대응하지 않을 수
+  있습니다.
+- 실제 호출 점검(과금): `scripts/gemini_live_check.py`. 합성 음성만 보내며 `--cap`(기본 $0.9)을 넘기지 않습니다.
+
 `scr repair JOB_ID [--cache PATH]`는 원본 해시와 모델이 일치하는 캐시를 오프라인으로 재해석합니다.
 파생 파일을 만들고 해당 작업의 경로를 바꾸되 이전 파일을 보존합니다. 요약·Notion·ASR을 호출하지
 않으며, 청크별 화자 번호를 회의 전체의 동일인으로 합치지 않습니다.
