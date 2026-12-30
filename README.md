@@ -10,6 +10,7 @@ scr "/path/to/audio.wav" --no-summary
 scr "URL" --engine elevenlabs/scribe-v2 --timestamp --srt
 scr "/path/to/meeting.m4a" --engine soniox/stt-async-v6   # 화자 분리
 scr "/path/to/meeting.m4a" --engine soniox/stt-async-v6 --translate-to ko   # 화자 분리 + 번역
+scr "/path/to/meeting.m4a" --engine daglo/stt-async   # 화자 분리(한국어 서비스). 올린 녹음은 삭제할 수 없음
 ```
 
 기존과 같이 영상 제목을 표시하고 전사 본문을 출력하며 제목 기반 TXT·요약 파일을 만듭니다.
@@ -53,6 +54,68 @@ bash scripts/install.sh --venv /path/to/venv
 저장소에서 테스트할 때는 `make test`를 씁니다. `.venv`가 없으면 만들고 `requirements.txt`를 설치한 뒤 실행합니다.
 기본 설치 대상은 `~/.local/lib/open-scribe`, 명령은 `~/.local/bin/scribe`, `scr`, `openscribe`입니다.
 `OPEN_SCRIBE_HOME`, `OPEN_SCRIBE_BIN_DIR`로 다른 경로를 선택할 수 있습니다.
+
+## 로컬 엔진 (Apple Silicon)
+
+음성을 밖으로 보내지 않고 이 컴퓨터에서 전사하고 화자를 분리합니다. 기본 설치에는 포함되지 않으며, 쓸 엔진만 따로 준비합니다.
+
+| `--engine` | 준비 명령 | 언어 | `--language` |
+| --- | --- | --- | --- |
+| `local/whisper-large-v3-turbo` | `scr local setup whisper-large-v3-turbo` | Whisper 지원 언어 | 생략하면 자동 감지 |
+| `local/tinyasr` | `scr local setup tinyasr --language ko --language en` | 언어팩 38종(설치한 것만) | 생략하면 자동 감지 |
+| `local/apple-speech` | `scr local setup apple-speech --language ko --language en` | de en es fr it ja ko pt yue zh | 필수 |
+| `local/cohere-transcribe-2` | `scr local setup cohere-transcribe-2` | ar de el en es fr it ja ko nl pl pt vi zh | 필수 |
+| `local/cohere-transcribe-2-nano` | `scr local setup cohere-transcribe-2-nano` | 위와 같음 | 필수 |
+
+```sh
+scr local setup diarize          # 화자 분리(pyannote community-1, 게이트 모델. 아래 순서). ASR 모델은 받지 않습니다
+scr local status                 # 준비 상태와 저장 위치
+scr meeting.m4a --engine local/whisper-large-v3-turbo --language ko
+```
+
+처음 한 번, 화자 분리 모델을 받는 순서입니다.
+
+1. https://huggingface.co/pyannote/speaker-diarization-community-1 에 로그인해 약관에 동의합니다.
+2. https://huggingface.co/settings/tokens 에서 읽기 토큰을 만듭니다.
+3. 토큰을 환경 변수 `HF_TOKEN`에 둔 상태로 `scr local setup diarize`를 실행합니다(이미 받은 디렉터리가 있으면 `--from`).
+4. 쓸 ASR 엔진을 `scr local setup <이름>`으로 설치합니다.
+
+- 화자 분리는 기본으로 켜집니다. 화자 분리 모델을 설치하지 않았다면 `stages.asr.options.diarize`를 `false`로 두세요.
+- `settings.json`에서는 `stages.asr.model`에 같은 이름을 적고 `provider`는 `auto`(또는 `local`)로 둡니다.
+- 필요한 도구: `uv`, `ffmpeg`, TinyASR은 `git`·`cargo`, Apple Speech는 macOS 26과 `swiftc`.
+- 설치와 다운로드는 `local setup`에서만 합니다. 전사 중에는 오프라인으로 실행하고, 준비가 안 되었거나 지원하지 않는 언어면
+  필요한 명령을 알리고 멈춥니다. 다른(유료) 엔진으로 넘어가지 않습니다. 요약·번역 설정은 전과 같이 동작하므로
+  내용을 밖으로 보내지 않으려면 `--no-summary --no-translate`를 함께 쓰세요.
+- `--language`(두 글자 코드 또는 `yue`)를 바꾸면 저장된 전사를 쓰지 않고 다시 전사합니다. Whisper와 TinyASR은
+  생략하면 자동 감지하며, 여러 언어가 섞였거나 확신이 낮으면 경고합니다.
+- `provider_options.local`은 로컬 화자 분리 설정입니다. 다른 hosted 엔진의 요청과 캐시에는 들어가지 않습니다.
+- 로컬 엔진은 전사 결과를 화자 분리와 따로 저장합니다. 화자 분리가 실패하거나 분리기·설정·`diarize`를 바꾸면 같은 명령이
+  화자 분리만 다시 합니다.
+- 로컬 작업은 `request_timeout_seconds`에 녹음 길이의 두 배를 더한 시간을 넘기면 중단합니다. 내려받는 패키지와
+  TinyASR 모델은 해시로 확인합니다. `--force`는 화자 분리도 다시 합니다.
+- 저장 위치는 `<paths.data>/local`이며 `OPEN_SCRIBE_LOCAL_HOME`으로 바꿉니다. 지우면 설치가 모두 사라집니다.
+### 화자 분리와 `[겹침]`
+
+- 기본은 pyannote community-1입니다(`scr local setup diarize`, 게이트 모델). 화자 수를 지정할 수 있습니다.
+- Nemotron 3 Diarization(OpenMDW-1.1)은 **화자가 적다고 아는 녹음에만** 쓰세요. 8명까지만 나누고 넘으면 오류 없이
+  섞입니다. 33명이 발언한 2시간 8분 한국어 회의에서 8명만 찾아 단어의 58%에 다른 화자를 붙였고, community-1은
+  32명을 찾아 1.9%였습니다(인식기 8종 평균,
+  [측정 문서](docs/research/2026-12/long-korean-meeting-comparison.md)). 4명짜리 음성에서는 Nemotron이 1~2%p 낫고
+  훨씬 빠릅니다(그 회의에서 12초 대 137초). 설치는 `scr local setup diarize-nemotron-3`, `settings.json`은:
+
+  ```json
+  "provider_options": {"local": {"diarizer": "nemotron-3"}}
+  ```
+
+- community-1에는 `num_speakers`, `min_speakers`, `max_speakers`, `device`, `segmentation_step`,
+  `segmentation_batch_size`, `embedding_batch_size`를, 두 분리기에는 `overlap_min_seconds`, `overlap_merge_gap`을 같은
+  자리에서 바꿀 수 있습니다. 이미 끝난 작업의 화자는 기본 분리기가 바뀌었다는 이유만으로 다시 나누지 않습니다.
+- 두 명 이상이 동시에 말한 지점에는 `[겹침]`을 넣습니다. 겹친 말은 보통 한 사람 것만 전사되므로 빠진 말이 있을 수
+  있다는 표시입니다(측정에서 겹침 안의 단어는 48~72%, 밖은 12~34%가 누락·치환). 2초 미만 겹침은 표시하지 않고(`overlap_min_seconds`),
+  전사된 단어가 없는 겹침도 시각에 맞춰 표시합니다. 구간과 화자는 `<제목>_diarization.json`의 `overlaps`에
+  저장합니다. 로컬 diarizer를 쓰지 않는 엔진의 출력은 바뀌지 않습니다.
+
+측정 방법과 수치, 기본값의 근거는 [docs/local-engines.md](docs/local-engines.md)에 있습니다.
 
 ## 내부 구조
 
@@ -137,7 +200,7 @@ partial로 남습니다. 모든 청크가 비거나 응답 형식이 잘못됐�
 `scr models`는 화자 분리 지원·미지원·미확인을 구분합니다. Scribe v2는 기본적으로 ElevenLabs
 직접 API에 전체 파일을 한 번 전송하며 중간 본문 스트리밍을 강제로 끕니다. 업로드 전송량과
 응답 대기 시간만 표시합니다. 서버 전사 진행률은 추정하지 않습니다.
-`stages.asr.provider`로 auto/elevenlabs/soniox/openrouter/openai를 고릅니다. ElevenLabs 인증은
+`stages.asr.provider`로 auto/elevenlabs/soniox/daglo/openrouter/openai를 고릅니다. ElevenLabs 인증은
 `providers.elevenlabs.api_key_file`과 `ELEVENLABS_API_KEY` 변수 참조를 사용합니다.
 `options.diarize`는 true/false/null(null은 모델 기본값: 지원 모델은 켜고 나머지는 끔), `request_timeout_seconds`는 기본 1800초입니다.
 기존 ElevenLabs provider_options는 읽기 호환되며 상충하는 diarize 설정은 오류로 처리합니다.
@@ -157,6 +220,75 @@ Soniox가 거절한 삭제(처리 중인 전사)는 다음 Soniox 실행에서 �
 번역은 `--translate-to ko`(두 글자 언어 코드) 또는 `stages.asr.options.translation_target`으로 켭니다.
 Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄로 붙습니다. 저장된 전사에 그 언어의 번역이 없는데
 `--translate-to`를 주면 다시 전사합니다(유료). `--translate`(LLM 번역 파일)와는 별개라 둘을 함께 쓸 필요는 없습니다.
+
+### Daglo
+
+`daglo/stt-async`는 Daglo 비동기 API로 전체 파일(최대 4시간, 2 GB)을 전사하고 화자를 분리합니다.
+`providers.daglo.api_key_file`과 `DAGLO_API_KEY` 변수 참조를 사용합니다. 분당 10원(부가세 별도)입니다.
+
+**Daglo에 올린 녹음과 전사 결과는 삭제할 수 없습니다.** API에 삭제 요청이 없고 보관 기간이 문서에 없습니다.
+[Daglo API 이용약관](https://developers.daglo.ai/terms) 제13조는 입력한 데이터를 저장해 품질 개선 등에 활용할 수 있다고
+정합니다(2026-12-30 확인).
+지워야 할 수 있는 녹음은 보내지 마세요. 업로드할 때마다 그 직전에 한 줄로 알리며, 묻거나 멈추지 않습니다.
+
+- 언어: `--language` 또는 `stages.asr.options.language`(두 글자). 지정하지 않으면 `ko-KR`을 보냅니다. 영어 녹음은
+  `--language en`을 주세요. 지원: ko, en, ja, zh, de, fr, es, it, nl, sv, hi, ru, vi, th, id, fa, cs.
+- 화자: 기본으로 켭니다. `stages.asr.options.diarize: false`로 끄거나, `provider_options.daglo.diarizer: "local"`로
+  이 기기에서 나눕니다(`scr local setup diarize` 필요). Daglo 화자를 받은 녹음은 끔·로컬로 바꿔도 다시 보내지
+  않습니다. 화자 없이 받은 녹음에 Daglo 화자를 받으려면 `--force`로 다시 보냅니다(과금).
+- 지원하지 않는 파일 형식은 FLAC으로 바꿔 보냅니다.
+- 중간에 끊기면 같은 명령이 같은 요청(rid)을 이어받습니다. 올리기 결과를 알 수 없으면 다시 보내지 않으며,
+  과금됐을 수 있다고 알립니다. 버리고 다시 보내려면 `--discard-pending`을 씁니다(저장된 결과가 있으면 `--force`도 함께).
+- Daglo가 파일 때문에 실패하면(`input_error`, `file_error`) 같은 파일은 `--discard-pending` 없이는 다시 보내지 않습니다.
+
+### Gemini
+
+`providers.gemini.api_key_file`과 `GEMINI_API_KEY` 변수 참조를 씁니다. 모두 Gemini API를 직접 호출합니다.
+
+| `--engine` | 방식 | 결과 | 정가(오디오 1분, 2026-12-30) |
+|---|---|---|---|
+| `google/gemini-transcribe-1` | 파일 전체 | 단어 시각, 15분 이하는 화자 분리. 최대 8시간, 2 GB | 약 $0.0032 |
+| `google/gemini-transcribe-live-1` | Live API | 문단 시각, 화자 분리 없음 | 약 $0.0064 |
+| `google/gemini-4-live-translate` | Live API | 원문과 `→` 번역. `--translate-to` 필수 | 약 $0.0368 |
+
+```sh
+scr meeting.m4a --engine google/gemini-transcribe-1
+scr meeting.m4a --engine google/gemini-transcribe-live-1
+scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
+```
+
+- `gemini-transcribe-1`은 15분 이하 녹음의 화자를 스스로 나눕니다. Google 전사 문서(Speaker diarization 절)는 최대 8명이라고
+  하지만, 실제로 11개의 화자 라벨이 돌아온 녹음이 있었으므로 상한으로 믿지 마세요.
+- 15분을 넘는 녹음은 **화자 없이** 전사하고 경고를 냅니다. 이 사실은 작업 기록에 남아 다시 실행하거나 `scr repair`를 해도
+  알려 주며, 이 때문에 작업이 `partial`이 되지는 않습니다. `diarize`를 `true`로 직접 지정했다면 화자를 빼는 대신 보내기 전에 멈춥니다.
+- 긴 녹음에도 화자가 필요하면 `stages.asr.options.provider_options.gemini.diarizer`를 `"local"`로 두거나(기본 `"builtin"`,
+  `scr local setup diarize` 필요) Soniox를 씁니다. 같은 명령을 다시 실행하면 저장한 전사 응답을 쓰고 화자 분리만 합니다.
+  응답의 단어 주석이 본문과 맞지 않는 부분은 `화자 ?`로 표시합니다.
+- 화자 설정을 바꿀 때의 과금: 로컬 화자 분리기를 바꾸거나, `diarize`를 끄거나, Gemini 라벨에서 로컬로 바꾸는 것은
+  저장한 응답을 다시 씁니다. 반대로 Gemini 라벨 없이 전사한 녹음(로컬, `diarize` 끔)에 Gemini 라벨을 받으려면 새 요청이
+  필요합니다. 이때는 저장한 전사를 그대로 두고 알리기만 하며, `--force`를 줘야 보냅니다(과금).
+- 화자 단계만 다시 할 때는 요약을 다시 만들지 않습니다. 덮어쓰는 파일 가운데 내용이 달라지는 것은
+  `<이름>_before_<hash>` 파일로 남깁니다. 이미 만든 Notion 페이지는 이전 화자 표시 그대로 두며, 그 작업은 이후 Notion과
+  키워드 추출을 건너뜁니다(`--force`로 다시 전사하면 해제).
+- `provider_options.gemini`의 설정은 `diarizer`, `send_speed`, `save_translated_audio`뿐이며 다른 이름은 보내기 전에
+  거절합니다.
+- 파일 모델은 올리기, 백그라운드 작업 생성, 상태 조회, 결과 저장 뒤 원격 파일과 작업 삭제 순서입니다. 끊기면 같은
+  명령으로 이어받습니다. 생성 요청의 응답을 못 받은 경우는 다시 보내지 않으며, `--discard-pending`을 줘야 다시
+  보냅니다(과금될 수 있음).
+- Live 모델은 파일을 실시간 속도로 보내므로 녹음 길이만큼 걸립니다. 전사는 5분, 번역은 15분 이하 조각을 조용한
+  지점에서 잘라 조각마다 새 연결을 쓰고, 끝난 조각은 저장합니다. 연결이 끊기면 자동으로 다시 보내지 않으며 같은
+  명령을 실행하면 끊긴 조각부터 이어갑니다. 전송을 다 끝낸 뒤 서버가 코드를 붙여 닫았고 인식 중인 말이 없으면
+  그 조각은 저장하고 `partial`로 표시합니다.
+- 번역 음성은 기본적으로 버립니다. `stages.asr.options.provider_options.gemini.save_translated_audio: true`면 캐시
+  폴더에 `translated.wav`로 저장합니다. `send_speed`(기본 1)는 전송 속도 배수입니다. 번역은 원문보다 늦게 오므로 조각마다
+  끝에 무음 6초를 덧보냅니다(그만큼 과금).
+- 전사 모델의 시각은 발화가 시작한 지점입니다. 문단 앞에만 붙고 한 발화 안의 문장에는 시각이 없습니다. 서버가
+  발화 시작을 알리지 않거나 어느 발화의 시작인지 모호하면 근삿값을 쓰고 저장한 응답에 `approximate`로 표시합니다.
+- 결과가 `partial`이면 `_asr_status.json`의 issues를 확인하세요. 번역 누락 판정(`translation_missing`)은 놓치는 경우가
+  있습니다. 원문을 모두 받은 뒤 번역이 문장 끝에서 멈추면 알 수 없습니다.
+- 번역 모델의 문단 시각은 근삿값입니다. 원문과 번역은 도착 순서로 짝지어지므로 문장 단위로 정확히 대응하지 않을 수
+  있습니다.
+- 실제 호출 점검(과금): `scripts/gemini_live_check.py`. 합성 음성만 보내며 `--cap`(기본 $0.9)을 넘기지 않습니다.
 
 `scr repair JOB_ID [--cache PATH]`는 원본 해시와 모델이 일치하는 캐시를 오프라인으로 재해석합니다.
 파생 파일을 만들고 해당 작업의 경로를 바꾸되 이전 파일을 보존합니다. 요약·Notion·ASR을 호출하지

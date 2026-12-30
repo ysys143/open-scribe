@@ -18,9 +18,16 @@ class ModernTranscriber(BaseTranscriber):
     def name(self):return self.selected
     @property
     def requires_api_key(self):return True
+    def _preferred(self):
+        # A provider chosen in settings for another model must not block an engine chosen with --engine.
+        preferred=stage('asr').get('provider','auto')
+        if self.selected.startswith(('local/','google/','daglo/')) or preferred in ('local','gemini','daglo'):return 'auto'
+        return preferred
     def is_available(self):
         from src.core.speech.adapters import policy
-        spec,provider,_=policy(self.selected,stage('asr').get('options',{}),stage('asr').get('provider','auto'))
+        spec,provider,_=policy(self.selected,stage('asr').get('options',{}),self._preferred())
+        # A missing local runtime is reported by the transcription itself, with the command that fixes it.
+        if provider=='local':return True
         return bool(credential(route(self.selected)[0] if provider=='auto' else provider))
     def transcribe(self,audio_path,stream=False,return_timestamps=False,**kwargs):
         if not self.validate_audio_file(audio_path):raise ValueError('audio file is missing')
@@ -28,19 +35,25 @@ class ModernTranscriber(BaseTranscriber):
         if not math.isfinite(duration) or duration<=0:raise ValueError('audio duration is unavailable')
         from src.core.speech.adapters import policy,single_request,OpenRouterSTTAdapter
         settings=stage('asr');opts=dict(settings.get('options',{}))
-        # Only Soniox translates; leaving the key out elsewhere keeps existing cache identities.
+        # Only Soniox and Gemini live translate translate; leaving the key out elsewhere keeps existing cache identities.
         default=opts.pop('translation_target',None)
         target=kwargs.get('translation_target') or default
-        if target and self.selected.startswith('soniox/'):opts['translation_target']=target.lower()
-        spec,chosen,enabled=policy(self.selected,opts,settings.get('provider','auto'))
-        if spec.diarization=='supported':
+        if target and self.selected.startswith('soniox/') and len(target)!=2:
+            raise ValueError('stages.asr.options.translation_target: invalid setting (Soniox takes a two-letter code)')
+        if target and self.selected.startswith(('soniox/','google/gemini-4-live-translate')):opts['translation_target']=target.lower()
+        if kwargs.get('language'):opts['language']=kwargs['language']
+        spec,chosen,enabled=policy(self.selected,opts,self._preferred())
+        if spec.diarization=='supported' or chosen=='gemini':
             return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
-                                  discard_pending=kwargs.get('discard_pending',False))
+                                  discard_pending=kwargs.get('discard_pending',False),
+                                  cached_only=kwargs.get('cached_only',False),on_response=kwargs.get('on_response'))
         provider,selected=route(self.selected)
         if chosen!='auto':
             provider=chosen
             selected=self.selected if chosen=='openrouter' else self.selected.split('/',1)[-1]
-        options=stage('asr').get('options',{}).get('provider_options')
+        from src.core.speech.adapters import hosted_options
+        opts=hosted_options(opts)
+        options=opts.get('provider_options')
         from src.core.speech.labels import DiarizedText,digest,label_units
         from src.core.speech.checkpoint import Checkpoint,ASRResult,ASRResponseError,response_text,write_json
         checkpoint=Checkpoint(self.config.TRANSCRIPT_PATH,audio_path,

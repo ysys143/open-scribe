@@ -37,6 +37,14 @@
     "soniox": {
       "api_key_env": "SONIOX_API_KEY",
       "api_key_file": null
+    },
+    "gemini": {
+      "api_key_env": "GEMINI_API_KEY",
+      "api_key_file": null
+    },
+    "daglo": {
+      "api_key_env": "DAGLO_API_KEY",
+      "api_key_file": null
     }
   }
 }

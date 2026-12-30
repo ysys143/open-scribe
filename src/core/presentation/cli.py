@@ -3,13 +3,15 @@ Command-line interface for Open-Scribe
 """
 
 import argparse
+import hashlib
+import re
 import json
 import os
 import sys
 from pathlib import Path
 
 from src.core.config.settings import Config
-from src.core.speech.checkpoint import ASRResponseError,write_json
+from src.core.speech.checkpoint import ASRResponseError,file_sha,write_json
 from src.core.runtime.database import TranscriptionDatabase
 from src.integrations.downloader import YouTubeDownloader
 from src.core.speech.transcribers.openai import WhisperAPITranscriber, GPT4OTranscriber, GPT4OMiniTranscriber
@@ -23,9 +25,23 @@ from src.core.postprocess.translator import SubtitleTranslator
 from src.integrations import notion as notion
 
 def language_code(value):
-    if not (len(value)==2 and value.isascii() and value.isalpha()):
-        raise argparse.ArgumentTypeError('two-letter language code required, for example ko')
+    if not re.fullmatch('[A-Za-z]{2,3}(-[A-Za-z]{2,4})?',value):
+        raise argparse.ArgumentTypeError('language code required, for example ko')
     return value.lower()
+
+
+def spoken_language(value):
+    """--language: a two-letter code, or yue."""
+    return value.lower() if value.lower()=='yue' else language_code(value)
+
+
+def saved_status(job,name):
+    """A field of the status record next to a job's saved transcript."""
+    path=(job or {}).get('transcript_path')
+    if not path:return None
+    status=Path(path).with_name(Path(path).stem+'_asr_status.json')
+    try:return json.loads(status.read_text(encoding='utf-8')).get(name)
+    except (OSError,ValueError):return None
 
 
 def saved_translation_target(job):
@@ -37,9 +53,133 @@ def saved_translation_target(job):
     except (OSError,ValueError):return None
 
 
-def asr_status_record(text_sha256,issues,cache_path,translation_target):
+def response_digest(data):
+    return hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def note_new_response(job,response,data,language=None):
+    """A response about to be stored is newer than the saved transcript: the next run must build on it.
+
+    The note names the response, so it means nothing if the run stops before the response is stored. `language`
+    is the one an on-device result is found again under.
+    """
+    path=Path(job['transcript_path'])
+    status=path.with_name(path.stem+'_asr_status.json')
+    try:record=json.loads(status.read_text(encoding='utf-8'))
+    except (OSError,ValueError):record={}
+    record['pending']={'response':str(response),'sha256':response_digest(data),'language':language}
+    write_json(status,record)
+
+
+def unfinished_response(job):
+    """The note of a stored response that no saved transcript was made from yet, or None."""
+    note=saved_status(job,'pending')
+    if not note:return None
+    try:stored=json.loads(Path(note['response']).read_text(encoding='utf-8'))
+    except (OSError,ValueError):return None
+    return note if response_digest(stored)==note['sha256'] else None
+
+
+def explain_unfinished(job,args,notion_state):
+    """Say which of the job's other results still come from the transcript before the new response."""
+    print('\n[INFO] 앞선 실행이 새 전사 응답을 받은 뒤 끝나지 못했습니다. 이번 실행은 저장한 응답으로 새 전사를 마무리합니다.')
+    stale=[(name,flag) for name,flag,old in (
+        ('요약','--summary',job.get('summary_completed')),
+        ('SRT','--srt',job.get('srt_completed') and not args.srt),
+        ('번역','--translate',job.get('translation_path') and not args.translate)) if old]
+    names=[name for name,_ in stale]+(['Notion 페이지'] if notion_state.exists() else [])
+    if not names:return
+    print(f'[WARN] 기존 {", ".join(names)}는 이전 전사 기준입니다.')
+    if stale:
+        print(f'  다시 만들기: 같은 명령에 --force {" ".join(flag for _,flag in stale)} (전사부터 다시 하며, 호스팅 엔진은 다시 과금합니다).')
+    if notion_state.exists():
+        print(f'  Notion 새 페이지: {notion_state} 를 지운 뒤 --force로 실행합니다. 기존 페이지는 Notion에서 직접 정리하세요.')
+
+
+def waiting_request(root,source,engine):
+    """A request for this recording and engine that is still recorded as unfinished, or None.
+
+    Returns (its state, the cache identity it was made under, whether its response is already stored).
+    """
+    found=[]
+    for state in Path(root).glob('.asr-cache/*/pending.json'):
+        try:
+            pending=json.loads(state.read_text(encoding='utf-8'))
+            identity=json.loads((state.parent/'source.json').read_text(encoding='utf-8'))
+            if identity['contract']['model']==engine and set(pending)-{'file'}:
+                found.append((pending,identity,state.parent/'0.json'))
+        except (OSError,ValueError,KeyError,TypeError):continue
+    if not found or not source or not Path(source).is_file():return None
+    sha=file_sha(source)
+    for pending,identity,saved in found:
+        if identity.get('source_sha256')!=sha:continue
+        try:response=json.loads(saved.read_text(encoding='utf-8'))
+        except (OSError,ValueError):response={}
+        stored=any(pending.get(key) and response.get(field)==pending[key] for key,field in
+                   (('rid','rid'),('interaction_id','id'),('transcription_id','transcription_id')))
+        return pending,identity['contract'],stored
+    return None
+
+
+def warn_waiting(job,waiting):
+    """Say how to go on from an unfinished request without paying for more than has to be."""
+    pending,contract,stored=waiting
+    request=next((pending[key] for key in ('rid','interaction_id','transcription_id') if pending.get(key)),None)
+    named=f'요청({request})' if request else '요청'
+    head=f'\n[WARN] 이 녹음의 {named}이 끝나지 않은 상태로 남아 있고, 저장된 전사는 이 요청의 결과가 아닙니다.'
+    # Another language is another request: without it the advice would send, and bill, a new one.
+    language=''
+    if contract['model'].startswith('daglo/'):
+        from src.core.speech.daglo import LANGUAGES
+        code=(contract.get('options') or {}).get('language')
+        language=next((' --language '+short for short,full in LANGUAGES.items() if full==code),'')
+    if stored:
+        print(f'{head} 응답은 이미 저장돼 있습니다. 다시 보내지 않고 만들려면 scr repair {job["id"]} 를 실행하세요.')
+    elif pending.get('failed'):
+        print(f'{head} 서비스가 이 파일을 거절했습니다({pending["failed"]}). 파일을 고치거나, 같은 파일을 다시 보내려면 '
+              f'--force --discard-pending{language} 옵션을 붙이세요 (다시 과금됩니다).')
+    elif request:
+        print(f'{head} 결과를 받으려면 같은 명령에 --force{language} 옵션을 붙이세요 (같은 설정이면 다시 보내지 않고 이어받습니다).')
+    elif pending.get('file_id'):
+        print(f'{head} 업로드까지만 기록돼 있습니다. 같은 명령에 --force를 붙이면 그 업로드로 이어갑니다.')
+    else:
+        print(f'{head} 결과를 알 수 없으며 과금됐을 수 있습니다. 다시 보내려면 --force --discard-pending{language} 옵션을 붙이세요.')
+
+
+def back_up(paths):
+    """Copy each existing file beside itself before a rerun writes over it. An earlier copy is never replaced."""
+    copies=[]
+    for path in paths:
+        if not path.is_file():continue
+        data=path.read_bytes()
+        name=f'{path.stem}_before_{hashlib.sha256(data).hexdigest()[:12]}'
+        target,number=path.with_name(name+path.suffix),1
+        while target.exists() and target.read_bytes()!=data:
+            number+=1;target=path.with_name(f'{name}_{number}{path.suffix}')
+        if not target.exists():
+            target.write_bytes(data)
+            copies.append((path,target))
+    return copies
+
+
+def drop_unchanged(copies):
+    """Remove the copies this run made of files that ended up as they were."""
+    for path,target in copies:
+        if path.is_file() and path.read_bytes()==target.read_bytes():target.unlink()
+        else:print(f'[INFO] 바뀌기 전 파일을 남겼습니다: {target}')
+
+
+def print_notes(notes):
+    from src.core.speech.gemini import NOTE_TEXT
+    for note in notes or []:print('[INFO] '+NOTE_TEXT.get(note['code'],note['code']))
+
+
+def asr_status_record(text_sha256,issues,cache_path,translation_target,language=None,speakers=None,notes=None):
     record={'text_sha256':text_sha256,'issues':issues,'cache_path':cache_path}
     if translation_target:record['translation_target']=translation_target
+    if language:record['language']=language
+    if speakers:record['speakers']=speakers
+    if notes:record['notes']=notes
     return record
 
 
@@ -133,11 +273,14 @@ Settings:
         help='Disable translation'
     )
 
+    parser.add_argument('--language',metavar='LANG',type=spoken_language,
+                        help='로컬 엔진(local/*)과 daglo/stt-async 전용: 음성 언어, 예: ko. stages.asr.options.language보다 우선')
+
     parser.add_argument(
         '--translate-to',
         metavar='LANG',
         type=language_code,
-        help='Soniox 전사와 함께 번역 (soniox 모델 전용, 예: ko). --translate(LLM 번역)와 별개'
+        help='전사와 함께 번역 (soniox 또는 google/gemini-4-live-translate 전용, 예: ko). --translate(LLM 번역)와 별개'
     )
 
     parser.add_argument(
@@ -202,7 +345,8 @@ Settings:
     parser.add_argument(
         '--discard-pending',
         action='store_true',
-        help='Soniox only: give up an unfinished remote transcription of this file and submit it again (billed again)'
+        help='Soniox, Gemini, Daglo: give up unfinished work on this file and submit it again (billed again). '
+             'For the Gemini Live engines this discards the parts already finished and paid for'
     )
 
     parser.add_argument(
@@ -268,8 +412,15 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         raise ValueError('복사하려면 settings.json에 copy_to_path를 지정하세요.')
 
     translate_to=getattr(args,'translate_to',None)
-    if translate_to and not args.engine.startswith('soniox/'):
-        print("Error: --translate-to requires a Soniox engine (--engine soniox/stt-async-v6)")
+    if translate_to and not args.engine.startswith(('soniox/','google/gemini-4-live-translate')):
+        print("Error: --translate-to requires --engine soniox/stt-async-v6 or google/gemini-4-live-translate")
+        return False
+    if translate_to and args.engine.startswith('soniox/') and len(translate_to)!=2:
+        print("Error: Soniox takes a two-letter language code, for example ko")
+        return False
+
+    if getattr(args,'language',None) and not args.engine.startswith(('local/','daglo/')):
+        print("Error: --language requires a local engine (--engine local/...) or daglo/stt-async")
         return False
 
     # Check if input is a local audio file
@@ -321,15 +472,62 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     retranslate = bool(translate_to and existing_job and existing_job.get('transcription_completed')
                        and saved_translation_target(existing_job) != translate_to)
     if retranslate:
-        print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 Soniox 전사를 다시 실행합니다")
+        print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 전사를 다시 실행합니다")
+
+    def report_waiting():
+        if existing_job and existing_job.get('transcription_completed') and not args.force:
+            waiting = waiting_request(config.TRANSCRIPT_PATH,
+                                      input_path if is_local_file else existing_job.get('download_path'), args.engine)
+            if waiting: warn_waiting(existing_job, waiting)
+
+    # A run stopped after its response arrived leaves a saved transcript older than that response.
+    unfinished = None
+    if (args.engine.startswith(('local/','daglo/','google/gemini-transcribe-1')) and not args.force and existing_job
+            and existing_job.get('transcription_completed') and Path(existing_job.get('transcript_path') or '').is_file()):
+        unfinished = unfinished_response(existing_job)
+
+    # Nor can one heard in another language (local engines and Daglo).
+    language = None
+    if args.engine.startswith(('local/','daglo/')):
+        language = getattr(args,'language',None) or (config.DATA['stages']['asr']['options']['language'] or '').lower() or None
+    relanguage = bool(language and existing_job and existing_job.get('transcription_completed')
+                      and (unfinished['language'] if unfinished else saved_status(existing_job,'language')) != language)
+    if relanguage:
+        print(f"\n[INFO] 저장된 전사의 언어가 {language}가 아니어서 다시 전사합니다")
+        retranslate = True
+
+    # Gemini file model, Daglo and on-device engines: speakers can be redone without sending or recognising again.
+    from src.core.speech import gemini
+    respeaker = False
+    if ((args.engine == gemini.FILE_MODEL or args.engine.startswith(('local/','daglo/'))) and not args.force and not retranslate and existing_job
+            and existing_job.get('transcription_completed') and Path(existing_job.get('transcript_path') or '').is_file()):
+        made = saved_status(existing_job,'speakers')
+        if unfinished:
+            respeaker = True
+            explain_unfinished(existing_job,args,config.TRANSCRIPT_PATH/f'.notion_job_{existing_job["id"]}.json')
+        elif made:
+            from src.core.providers.models import stage
+            respeaker, former = gemini.speakers_changed(made,stage('asr').get('options',{}),args.engine)
+            if former:
+                print(f'\n[INFO] 이 작업의 화자는 {former[0]}로 나눴고 지금 기본값은 {former[1]}입니다. 다시 나누려면 '
+                      'stages.asr.options.provider_options.local.diarizer를 지정하세요 (저장한 전사를 씁니다).')
+            if respeaker and made == 'pending':
+                print('\n[INFO] 끝내지 못한 화자 단계를 저장된 전사 응답으로 다시 합니다 (요약은 다시 만들지 않습니다)')
+            elif respeaker:
+                print('\n[INFO] 화자 설정이 바뀌어 저장된 전사 응답으로 화자 단계만 다시 합니다 (요약은 다시 만들지 않습니다)')
+
+    # A run that goes back through the request takes up what is waiting itself: what is left is reported after it.
+    if not (retranslate or respeaker):
+        report_waiting()
 
     if existing_job:
         job_id = existing_job['id']
         if not args.force:
             print("\n[DB] Checking existing progress...")
             # If fully completed, just return
-            if existing_job['status'] == 'completed' and existing_job['transcription_completed'] and not retranslate:
+            if existing_job['status'] == 'completed' and existing_job['transcription_completed'] and not retranslate and not respeaker:
                 print(f"[OK] Transcription already completed: {existing_job['transcript_path']}")
+                print_notes(saved_status(existing_job,'notes'))
                 if ((not args.summary or existing_job['summary_completed'])
                         and (not args.srt or existing_job.get('srt_completed'))
                         and (not args.translate or existing_job.get('translation_path'))):
@@ -392,8 +590,9 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         asr_status_path=config.TRANSCRIPT_PATH/f'{safe_title}_asr_status.json'
         from src.core.speech.labels import save_context,restore_context,replace_names,digest
 
-        translation_target=None
-        if existing_job and existing_job.get('transcription_completed') and not args.force and not retranslate:
+        translation_target=None;recorded_language=None  # the language the saved transcript was heard in
+        speakers_made=None;asr_notes=[]
+        if existing_job and existing_job.get('transcription_completed') and not args.force and not retranslate and not respeaker:
             if existing_job.get('transcript_path') and Path(existing_job['transcript_path']).exists():
                 print("\n[CACHE] 저장된 전사 결과 사용")
                 transcript_path = Path(existing_job['transcript_path'])
@@ -406,17 +605,30 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                     status_record=json.loads(asr_status_path.read_text())
                     if status_record.get('text_sha256')==digest(transcription):
                         translation_target=status_record.get('translation_target')
+                        recorded_language=status_record.get('language')
+                        speakers_made=status_record.get('speakers');asr_notes=status_record.get('notes',[])
+                        print_notes(asr_notes)
                         asr_issues=status_record.get('issues',[]);asr_cache=status_record.get('cache_path')
                         if asr_issues:
                             from src.core.speech.checkpoint import ASRResult
                             if type(transcription) is str:transcription=ASRResult(transcription)
                             transcription.asr_issues=asr_issues
+                            if args.engine.startswith('local/'):
+                                from src.core.speech.local.adapter import warning_text
+                                for issue in asr_issues:
+                                    if issue['code'] in ('language_mixed','language_uncertain','untimed_text','untranscribed_segment'):
+                                        print('[WARN] '+warning_text(args.engine,issue))
                     elif existing_job['status']=='partial':
                         raise ASRResponseError('Partial transcript metadata changed; review it before retrying')
                 elif existing_job['status']=='partial':
                     raise ASRResponseError('Partial transcript metadata missing; review it before retrying')
             else:
                 print("\n[WARNING] Previous transcription missing, re-transcribing...")
+
+        # A speaker-only rerun replaces files the user may have edited, and leaves a published Notion page alone.
+        copies=[]
+        notion_kept=config.TRANSCRIPT_PATH/f'.notion_job_{job_id}.kept'
+        if args.force:notion_kept.unlink(missing_ok=True)
 
         if not transcription:
             print(f"\nTranscribing with {args.engine}...")
@@ -428,8 +640,20 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 return False
 
             from src.core.speech.transcribers.modern import ModernTranscriber
-            refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending}
+            refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending,
+                             'language':getattr(args,'language',None)}
                             if isinstance(transcriber,ModernTranscriber) else {})
+            local_engine=args.engine.startswith('local/')
+            if (refresh_kwargs and (local_engine or args.engine.startswith('daglo/') or args.engine==gemini.FILE_MODEL)
+                    and existing_job and existing_job.get('transcription_completed') and existing_job.get('transcript_path')):
+                refresh_kwargs['on_response']=lambda response,data:note_new_response(
+                    existing_job,response,data,language)
+            if respeaker:
+                refresh_kwargs['cached_only']=True
+                # The saved result is found under the language it was made with, also one given only on the command line.
+                if args.engine.startswith(('local/','daglo/')) and not language:
+                    language=unfinished['language'] if unfinished else saved_status(existing_job,'language')
+                    refresh_kwargs['language']=language
             try:
                 # YouTube Transcript API uses URL directly, not audio file
                 if args.engine == 'youtube-transcript-api':
@@ -450,12 +674,25 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                         return_timestamps=args.timestamp,
                         **refresh_kwargs
                     )
+            except gemini.NeedsPayment as error:
+                print(f'[INFO] {error}')
+                report_waiting()
+                # The run stops here, so say what else was asked for and is still missing.
+                undone=[name for name,wanted in (
+                    ('요약',args.summary and not existing_job.get('summary_completed')),
+                    ('SRT',args.srt and not existing_job.get('srt_completed')),
+                    ('번역',args.translate and not existing_job.get('translation_path'))) if wanted]
+                if undone:print(f'[WARN] 함께 요청한 작업({", ".join(undone)})은 실행하지 않았습니다. '
+                                '저장한 화자 설정으로 되돌리고 다시 실행하거나 --force를 쓰세요.')
+                return existing_job['status'] == 'completed' and not undone
             except Exception:
                 db.update_job_status(job_id,'failed')
                 raise
             asr_issues=getattr(transcription,'asr_issues',[])
             asr_cache=getattr(transcription,'asr_cache',None)
             translation_target=getattr(transcription,'translation_target',None)
+            speakers_made=getattr(transcription,'speaker_setting',None)
+            asr_notes=getattr(transcription,'asr_notes',[])
 
             if not transcription or not transcription.strip():  # Check for empty transcription
                 print("Error: Transcription failed")
@@ -464,11 +701,20 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
             # Save transcription
             transcript_path = config.TRANSCRIPT_PATH / f"{safe_title}.txt"
+            if respeaker:
+                names=[safe_title+ending for ending in ('.txt','_diarization.json','_summary.txt',
+                                                        '_speaker_names.json','.srt','.ko.txt','.ko.srt')]
+                folders=[config.TRANSCRIPT_PATH]+([config.DOWNLOADS_PATH] if args.downloads else [])
+                copies=back_up([folder/name for folder in folders for name in names])
+                if notion.is_configured() or (config.TRANSCRIPT_PATH/f'.notion_job_{job_id}.json').exists():
+                    if unfinished:notion_kept.write_text('transcript')
+                    else:notion_kept.touch()
             save_text_file(transcription, transcript_path)
             save_context(speaker_path,transcription)
             print(f"\nTranscript saved: {transcript_path}")
 
-            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
+            recorded_language=language
+            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language, speakers_made, asr_notes))
             # Update transcription status
             db.update_transcription_status(job_id, True, str(transcript_path))
 
@@ -499,7 +745,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                         if not raw_path.exists():save_text_file(transcription,raw_path)
                         save_text_file(named,transcript_path)
                         transcription=named
-                        write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
+                        write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language, speakers_made, asr_notes))
                         print(f'Speaker labels updated: {transcript_path} (inferred; original: {raw_path})')
                     if asr_issues:
                         summary_text=f'[확인 필요 전사 기반 요약: ASR 확인 필요 항목 {len(asr_issues)}개가 있습니다.]\n\n'+str(summary_text)
@@ -520,6 +766,9 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                     failed_stages.append("summary")
                     print("Warning: Summary generation failed")
                     db.update_summary_status(job_id, False, None)
+
+        if respeaker and summary_text is None:
+            summary_text = existing_job.get('summary')
 
         # Generate SRT if requested
         srt_path = None
@@ -582,7 +831,13 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 print(f"\nTranscript copied to: {download_path}")
 
         # Save to Notion if configured
-        if transcription and transcription.strip() and notion.is_configured():
+        if notion_kept.exists() and notion.is_configured():
+            published=(config.TRANSCRIPT_PATH/f'.notion_job_{job_id}.json').exists()
+            print('\n[NOTION] 화자를 다시 나눈 작업이라 Notion과 키워드 추출을 건너뜁니다. '
+                  +('Notion에는 보내지 않았습니다.' if not published else
+                    '기존 Notion 페이지는 이전 전사 기준 그대로 둡니다.' if notion_kept.read_text()=='transcript' else
+                    '기존 Notion 페이지는 이전 화자 표시를 그대로 둡니다.'))
+        elif transcription and transcription.strip() and notion.is_configured():
             print("\n[NOTION] Saving to Notion...")
             from src.core.postprocess.keywords import extract_keywords
             keyword_source = summary_text or transcription
@@ -617,8 +872,12 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
         # Update overall job status
         if transcription and transcription.strip():  # Check for non-empty transcription
-            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target))
+            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language, speakers_made, asr_notes))
             db.update_job_status(job_id, 'partial' if asr_issues or failed_stages else 'completed', str(transcript_path), summary_text)
+
+        drop_unchanged(copies)
+        if retranslate or respeaker:
+            report_waiting()
 
         # Clean up temp audio if not keeping
         if not is_local_file and not asr_issues and not failed_stages and not args.audio and audio_file and Path(audio_file).exists():
@@ -661,6 +920,9 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == 'models':
         from src.core.speech.catalog import main as catalog_main
         return catalog_main()
+    if len(sys.argv) > 1 and sys.argv[1] == 'local':
+        from src.core.speech.local.cli import main as local_main
+        return local_main(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == 'repair':
         from src.core.speech.repair import main as repair_main
         return repair_main(sys.argv[2:])
