@@ -97,6 +97,22 @@ def explain_unfinished(job,args,notion_state):
         print(f'  Notion 새 페이지: {notion_state} 를 지운 뒤 --force로 실행합니다. 기존 페이지는 Notion에서 직접 정리하세요.')
 
 
+def same_recording(root,job,source):
+    """Whether a job was made from this local file: by its path, else by its content in the saved responses.
+
+    A moved file, or one named by another relative path, is still the same recording.
+    """
+    if Path(job['url']).resolve()==Path(source).resolve():return True
+    names={job['engine'],job['engine'].split('/',1)[-1]};sha=None
+    for path in Path(root).glob('.asr-cache/*/source.json'):
+        try:identity=json.loads(path.read_text(encoding='utf-8'));model=identity['contract']['model']
+        except (OSError,ValueError,KeyError,TypeError):continue
+        if model not in names:continue
+        sha=sha or file_sha(source)
+        if identity.get('source_sha256')==sha:return True
+    return False
+
+
 def waiting_request(root,source,engine):
     """A request for this recording and engine that is still recorded as unfinished, or None.
 
@@ -503,8 +519,11 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     # A changed default must not pay again for a recording that is already transcribed, nor replace its text.
     # The arguments are copied: the next recording of a playlist starts from the default again.
     # Captions are not a transcription of the audio, and a local file of the same name can be another recording.
-    usable = [job for job in others if job['engine'] != 'youtube-transcript-api'
-              and (not is_local_file or Path(job['url']).resolve() == Path(input_path).resolve())]
+    former_jobs = [job for job in others if job['engine'] != 'youtube-transcript-api']
+    usable = [job for job in former_jobs if not is_local_file or same_recording(config.TRANSCRIPT_PATH, job, input_path)]
+    if former_jobs and not usable and not getattr(args, 'engine_chosen', False) and not args.force:
+        print(f"\n[INFO] 같은 이름의 녹음을 {former_jobs[0]['engine']}로 전사한 적이 있지만 이 파일인지 확인되지 않아 "
+              f"{args.engine}로 새로 전사합니다. 이전 파일은 _before_ 이름으로 남깁니다.")
     sent = existing_job and waiting_request(config.TRANSCRIPT_PATH,
                                             input_path if is_local_file else existing_job.get('download_path'), args.engine)
     if (usable and not getattr(args, 'engine_chosen', False) and not args.force and not translate_to and not sent
