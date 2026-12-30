@@ -133,6 +133,9 @@ Settings:
         help='Disable translation'
     )
 
+    parser.add_argument('--language',metavar='LANG',type=language_code,
+                        help='로컬 엔진(local/*) 전용: 음성 언어, 예: ko. stages.asr.options.language보다 우선')
+
     parser.add_argument(
         '--translate-to',
         metavar='LANG',
@@ -270,6 +273,10 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     translate_to=getattr(args,'translate_to',None)
     if translate_to and not args.engine.startswith('soniox/'):
         print("Error: --translate-to requires a Soniox engine (--engine soniox/stt-async-v6)")
+        return False
+
+    if getattr(args,'language',None) and not args.engine.startswith('local/'):
+        print("Error: --language requires a local engine (--engine local/...)")
         return False
 
     # Check if input is a local audio file
@@ -428,7 +435,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                 return False
 
             from src.core.speech.transcribers.modern import ModernTranscriber
-            refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending}
+            refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending,
+                             'language':getattr(args,'language',None)}
                             if isinstance(transcriber,ModernTranscriber) else {})
             try:
                 # YouTube Transcript API uses URL directly, not audio file
@@ -661,6 +669,9 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == 'models':
         from src.core.speech.catalog import main as catalog_main
         return catalog_main()
+    if len(sys.argv) > 1 and sys.argv[1] == 'local':
+        from src.core.speech.local.cli import main as local_main
+        return local_main(sys.argv[2:])
     if len(sys.argv) > 1 and sys.argv[1] == 'repair':
         from src.core.speech.repair import main as repair_main
         return repair_main(sys.argv[2:])
