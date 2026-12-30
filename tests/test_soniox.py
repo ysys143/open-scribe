@@ -56,6 +56,16 @@ class SonioxTests(unittest.TestCase):
                                         'enable_language_identification':True,'language_hints':['ko']}])
         self.assertEqual(server.calls[-2:],['DELETE /transcriptions/t1','DELETE /files/f1'])
 
+    def test_request_stays_within_the_shared_contract(self):
+        contract=json.loads((Path(__file__).resolve().parents[1]/'contracts/soniox/contract.json').read_text(encoding='utf-8'))
+        server=Server()
+        with tempfile.TemporaryDirectory() as d:
+            self.run_request(server,d,{'language':'ko','translation_target':'en'})
+        body=server.bodies[0]
+        self.assertLessEqual(set(body),set(contract['request']['file']))
+        self.assertEqual(body['translation'],{'type':contract['request']['translation']['type'],
+                                              contract['request']['translation']['target_field']:'en'})
+
     def test_diarization_off_returns_plain_text(self):
         server=Server()
         with tempfile.TemporaryDirectory() as d:

@@ -7,7 +7,7 @@
   "limits": {"file_seconds": 18000, "speakers": 15},
   "request": {
     "file": ["model", "file_id", "language_hints", "enable_language_identification", "enable_speaker_diarization", "translation", "client_reference_id"],
-    "realtime": ["model", "audio_format", "sample_rate", "num_channels", "enable_endpoint_detection", "enable_language_identification", "enable_speaker_diarization", "translation", "context"],
+    "realtime": ["model", "audio_format", "sample_rate", "num_channels", "language_hints", "enable_endpoint_detection", "enable_language_identification", "enable_speaker_diarization", "translation", "context"],
     "translation": {"type": "one_way", "target_field": "target_language"}
   },
   "errors": {"401": "auth", "402": "balance", "413": "too_large", "429": "rate_limit"},
