@@ -100,6 +100,7 @@ class DefaultChangeTests(unittest.TestCase):
         self.run_cli('--engine',OLD);self.store_response();first=self.audio
         self.audio=first.parent/'other'/'talk.wav';self.audio.parent.mkdir();write_wav(self.audio,2)
         said=self.run_cli();self.assertEqual(self.paid,[OLD,NEW]);self.assertIn('같은 이름의 녹음',said)
+        said=self.run_cli();self.assertEqual(self.paid,[OLD,NEW]);self.assertNotIn('새로 전사합니다',said)   # already done
 
     def test_a_request_already_sent_to_the_default_engine_is_taken_up(self):
         self.run_cli('--engine',OLD)

@@ -6,10 +6,13 @@ grouping paragraphs or counting characters. Engines that report no overlaps are 
 from bisect import bisect_left
 import re
 
+from src.core.speech.sentences import TRANSLATION_PREFIX
+
 MARK = '[겹침]'
 # How far from a neighbouring word a wordless overlap may be and still sit on that word's line.
 NEAR_SECONDS = 2.0
 STAMP = re.compile(r'^\[\d[\d:]*\] ', re.MULTILINE)
+TRANSLATION = re.compile('^' + re.escape(TRANSLATION_PREFIX) + '.*$', re.MULTILINE)
 
 
 def overlap_intervals(turns, min_seconds, merge_gap):
@@ -43,9 +46,14 @@ def overlap_intervals(turns, min_seconds, merge_gap):
 
 
 def _word_positions(text, label_spans, words):
-    """[(begin, end, word)] of the words found, in order, in the laid-out text."""
-    taken = sorted([(span['start'], span['end']) for span in label_spans]
-                   + [match.span() for match in STAMP.finditer(text)])
+    """[(begin, end, word)] of the words found, in order, in the laid-out text. A translation is not spoken."""
+    taken = []
+    for start, end in sorted([(span['start'], span['end']) for span in label_spans]
+                             + [match.span() for pattern in (STAMP, TRANSLATION) for match in pattern.finditer(text)]):
+        if taken and start < taken[-1][1]:  # a label inside a translation line
+            taken[-1] = (taken[-1][0], max(taken[-1][1], end))
+        else:
+            taken.append((start, end))
     starts = [start for start, _ in taken]
     result = []
     cursor = 0

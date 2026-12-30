@@ -43,7 +43,7 @@ def main(argv):
     contract=meta['contract'];adapter=adapter_for(contract['provider'])
     # Gemini, Daglo: speakers only where the run had them, from the service or from the saved local diarization.
     speakers=True
-    if contract['provider'] in ('gemini','local','daglo'):
+    if contract['provider'] in ('gemini','local','daglo','soniox'):
         from src.core.speech.gemini import replayed
         raws,speakers=replayed(contract,raws,cache)
     text=assemble(raws,row['engine'],adapter,True,speakers,contract.get('chunk_seconds',30))
@@ -59,14 +59,17 @@ def main(argv):
         except (OSError,ValueError):pass
     language=previous.get('language') or (contract.get('options',{}).get('language') or '').lower()
     if language:record['language']=language
-    if contract['provider'] in ('gemini','local','daglo'):
-        from src.core.speech.gemini import OVER_LIMIT_NOTE,RUN,stored
+    if contract['provider'] in ('gemini','local','daglo','soniox'):
+        from src.core.speech.gemini import OVER_LIMIT_NOTE,RUN,stored,fallback_note,note_text
         run=stored(cache,RUN)
         if run:
             # Missing speakers are done again by the next ordinary run.
             missing=any(issue['code']=='diarization_missing' for issue in text.asr_issues)
             record['speakers']='pending' if missing else run['setting']
             if run['made']=='over_limit':record['notes']=[OVER_LIMIT_NOTE]
+            if run['made']=='fallback':
+                record['speakers']='fallback';record['notes']=[fallback_note(contract['provider'],run.get('reason'))]
+                print('[WARN] '+note_text(record['notes'][0]))
     # Without it a later --translate-to would think this transcript has no translation.
     target_language=contract.get('options',{}).get('translation_target')
     if target_language:record['translation_target']=target_language

@@ -23,7 +23,7 @@ import tempfile
 
 from src.core.config.document import load_settings
 from src.core.speech.checkpoint import file_sha, write_json
-from src.core.speech.local import runtime
+from src.core.speech.local import guard, runtime
 from src.core.speech.local.engines import (DIARIZATION_REVISION, NEMOTRON_CHECKPOINT, NEMOTRON_REVISION,
                                            check_local_settings)
 from src.core.speech.local.merge import assign_speakers
@@ -75,6 +75,17 @@ def decode_audio(source, target):
                     '-c:a', 'pcm_s16le', str(target)], check=True, capture_output=True)
 
 
+def _chosen_by_user(options):
+    return ((options or {}).get('provider_options') or {}).get('local') or {}
+
+
+def cache_settings(chosen, options, diarizer):
+    """The settings that decide the result. A batch size picked for the free memory is not one of them."""
+    keys = DIARIZERS[diarizer][3]
+    return {key: chosen[key] for key in keys
+            if key in chosen and (key not in guard.BATCH_KEYS or key in _chosen_by_user(options))}
+
+
 def _worker_result(audio, chosen, options):
     name, script, _, keys = DIARIZERS[chosen['diarizer']]
     record = runtime.ready(name)
@@ -83,11 +94,23 @@ def _worker_result(audio, chosen, options):
         request.update(checkpoint=NEMOTRON_CHECKPOINT, revision=NEMOTRON_REVISION)
     else:
         request['model'] = record['model']
+        request['fixed_batches'] = [key for key in guard.BATCH_KEYS if key in _chosen_by_user(options)]
     with tempfile.TemporaryDirectory(prefix='scribe-diarize-') as temporary:
         decoded = Path(temporary) / 'audio.wav'
         decode_audio(Path(audio), decoded)
         return runtime.run_worker(name, runtime.command(name, script), {**request, 'audio': str(decoded)},
                                   timeout=runtime.worker_limit(options or {}, decoded))
+
+
+def check_result(result):
+    """A diarizer result that can be used, or the failure of the local step."""
+    def turns(value):
+        return isinstance(value, list) and all(
+            isinstance(turn, dict) and 'speaker' in turn
+            and all(isinstance(turn.get(key), (int, float)) for key in ('start', 'end')) for turn in value)
+    if not (isinstance(result, dict) and turns(result.get('turns')) and turns(result.get('overlapping_turns') or [])):
+        raise runtime.LocalRuntimeError('The diarizer returned no readable speaker turns')
+    return result
 
 
 def diarize(audio, options=None, cache_dir=None, refresh=False):
@@ -96,16 +119,19 @@ def diarize(audio, options=None, cache_dir=None, refresh=False):
     if chosen['diarizer'] == 'nemotron-3':
         print('[WARN] nemotron-3 separates at most 8 speakers and merges any others into these; choose it only for '
               'recordings known to have few.', flush=True)
-    name, _, revision, keys = DIARIZERS[chosen['diarizer']]
+    name, _, revision, _ = DIARIZERS[chosen['diarizer']]
     identity = {'audio_sha256': file_sha(audio), 'diarizer': chosen['diarizer'], 'revision': revision,
-                'settings': {key: chosen[key] for key in keys if key in chosen},
+                'settings': cache_settings(chosen, options, chosen['diarizer']),
                 'runtime': runtime.result_fingerprint(name)}
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     folder = Path(cache_dir) if cache_dir else Path(load_settings()['paths']['transcript']) / '.diarization-cache'
     saved = folder / (key + '.json')
     if saved.is_file() and not refresh:
-        return json.loads(saved.read_text(encoding='utf-8'))
-    result = _worker_result(audio, chosen, options)
+        try:
+            return check_result(json.loads(saved.read_text(encoding='utf-8')))
+        except (ValueError, runtime.LocalRuntimeError):
+            pass  # made again below
+    result = check_result(_worker_result(audio, chosen, options))
     write_json(saved, result)
     return result
 

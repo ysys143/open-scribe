@@ -20,6 +20,24 @@ class UncertainOutcome(ASRResponseError):
     """The server may or may not have acted on a request."""
 
 
+def check_settings(options):
+    chosen=(options.get('provider_options') or {}).get('soniox') or {}
+    unknown=sorted(set(chosen)-{'diarizer'})
+    if unknown:
+        raise ASRResponseError(f'Unknown stages.asr.options.provider_options.soniox setting: {", ".join(unknown)}; '
+                               'the valid one is diarizer')
+    if chosen.get('diarizer','builtin') not in ('builtin','local'):
+        raise ASRResponseError('stages.asr.options.provider_options.soniox.diarizer must be builtin or local')
+
+
+def without_labels(raw):
+    """A copy of a response without Soniox's speaker labels."""
+    raw=json.loads(json.dumps(raw))
+    for token in raw.get('tokens') or []:
+        if isinstance(token,dict):token.pop('speaker',None)
+    return raw
+
+
 class SonioxAdapter(SpeechAdapter):
     """`state` keeps the remote ids so an interrupted run resumes instead of paying twice."""
     def __init__(self,state=None):
@@ -31,6 +49,11 @@ class SonioxAdapter(SpeechAdapter):
         if isinstance(tokens,list):
             def seconds(value):return value/1000 if isinstance(value,(int,float)) else None
             tokens=[{**t,'text':t['text'] if isinstance(t.get('text'),str) else ''} for t in tokens if isinstance(t,dict)]
+            local=data.get('local_speakers')
+            if local:
+                from src.core.speech.gemini import apply_local_speakers
+                tokens=apply_local_speakers(tokens,local['turns'])
+                data={**data,'overlaps':local['overlaps'],'speaker_limit_reached':local['speaker_limit_reached']}
             source=[t for t in tokens if t.get('translation_status')!='translation']
             # Tokens are subword pieces carrying their own spaces: join them verbatim.
             data={**data,'tokens':tokens,'verbatim_spacing':True,'words':[

@@ -54,6 +54,30 @@ class NotionTests(unittest.TestCase):
             self.assertEqual(self.client.patch.call_count, 1)
             self.assertTrue(self.client.close.called)
 
+    def test_a_notice_opens_the_page(self):
+        self.save(notice='about the speakers')
+        first, second = self.client.post.call_args.kwargs['json']['children'][:2]
+        self.assertEqual(first['paragraph']['rich_text'][0]['text']['content'], 'about the speakers')
+        self.assertEqual(second['heading_2']['rich_text'][0]['text']['content'], 'Transcript')
+
+    def test_a_notice_does_not_push_text_out_of_a_long_page(self):
+        text = '\n'.join(f'{n:06d} ' + 'x' * 1900 for n in range(210))
+        self.save(transcript=text, notice='about the speakers')
+        sent = self.client.post.call_args.kwargs['json']['children'][:]
+        for call in self.client.patch.call_args_list:
+            sent += call.kwargs['json']['children']
+        said = [b['paragraph']['rich_text'][0]['text']['content'] for b in sent if b['type'] == 'paragraph']
+        self.assertEqual((said[0], '\n'.join(said[1:])), ('about the speakers', text))
+
+    def test_a_notice_added_or_gone_later_leaves_a_saved_page_as_it_is(self):
+        for first, later in ((None, 'about the speakers'), ('about the speakers', None)):
+            with self.subTest(first=first), tempfile.TemporaryDirectory() as folder:
+                self.client.reset_mock()
+                path = Path(folder)/'receipt.json'
+                self.assertEqual(self.save(state_path=path, notice=first), 'page-id')
+                self.assertEqual(self.save(state_path=path, notice=later), 'page-id')
+                self.assertEqual(self.client.post.call_count, 1)
+
     def test_unknown_create_or_append_never_reissued(self):
         for append in (False, True):
             with self.subTest(append=append), tempfile.TemporaryDirectory() as folder:
