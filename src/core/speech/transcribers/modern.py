@@ -45,7 +45,8 @@ class ModernTranscriber(BaseTranscriber):
         spec,chosen,enabled=policy(self.selected,opts,preferred)
         if spec.diarization=='supported' or chosen=='gemini':
             return single_request(self.config,Path(audio_path),self.selected,opts,chosen,enabled,return_timestamps,kwargs.get('refresh',False),
-                                  discard_pending=kwargs.get('discard_pending',False))
+                                  discard_pending=kwargs.get('discard_pending',False),
+                                  cached_only=kwargs.get('cached_only',False))
         provider,selected=route(self.selected)
         if chosen!='auto':
             provider=chosen

@@ -62,6 +62,16 @@ def options_for(options):
     return (options.get('provider_options') or {}).get('gemini',{})
 
 
+SETTINGS=('diarizer','save_translated_audio','send_speed')
+
+
+def check_settings(options):
+    unknown=sorted(set(options_for(options))-set(SETTINGS))
+    if unknown:
+        raise ASRResponseError(f'Unknown stages.asr.options.provider_options.gemini setting: {", ".join(unknown)}; '
+                               f'the valid ones are {", ".join(SETTINGS)}')
+
+
 def local_diarization(options):
     """Whether this machine separates the speakers; only when chosen, otherwise Gemini does."""
     value=options_for(options).get('diarizer','builtin')
@@ -72,6 +82,7 @@ def local_diarization(options):
 
 def speakers_for(model,options,enabled,duration):
     """Whether this recording gets speakers. Past Gemini's own limit the default is a transcript without them, said aloud."""
+    check_settings(options)
     if model!=FILE_MODEL or not enabled or local_diarization(options) or duration<=DIARIZE_MAX_SECONDS:return enabled
     ways=('Set stages.asr.options.provider_options.gemini.diarizer to local (needs: scr local setup diarize), '
           'or use --engine soniox/stt-async-v6')
@@ -83,6 +94,47 @@ def speakers_for(model,options,enabled,duration):
 
 
 LOCAL_SPEAKERS='local-speakers.json'
+RUN='speakers.json'            # who was to separate the speakers in the last run over a cached response, and what was done
+OVER_LIMIT_NOTE={'code':'speakers_skipped_over_15_minutes'}
+NOTE_TEXT={OVER_LIMIT_NOTE['code']:'15분을 넘는 녹음이라 화자 없이 전사했습니다. 화자가 필요하면 '
+           'stages.asr.options.provider_options.gemini.diarizer를 local로 두세요.'}
+
+
+class SpeakerStepError(ASRResponseError):
+    """The transcript is paid for and saved; only separating the speakers on this machine failed."""
+
+
+class NeedsPayment(ASRResponseError):
+    """Only saved responses may be used, and none has what was asked for."""
+
+
+def speaker_setting(options):
+    """What was asked about speakers, as recorded next to a transcript: a change means doing that step again."""
+    if options.get('diarize') is False:return 'off'
+    if not local_diarization(options):return 'builtin'
+    from src.core.speech.local.diarization import diarization_options
+    return 'local '+json.dumps(diarization_options(options),sort_keys=True)
+
+
+def record_run(folder,options,made):
+    write_json(Path(folder)/RUN,{'setting':speaker_setting(options),'made':made})
+
+
+def stored(folder,name):
+    """A JSON object saved in a cache folder, or None if it is absent or unreadable."""
+    try:value=json.loads((Path(folder)/name).read_text(encoding='utf-8'))
+    except (OSError,ValueError):return None
+    return value if isinstance(value,dict) else None
+
+
+def without_labels(raw):
+    """A copy of a response without Gemini's speaker labels, for a run that must not use them."""
+    raw=json.loads(json.dumps(raw))
+    for step in raw.get('steps') or []:
+        for content in (step.get('content') or []) if isinstance(step,dict) else []:
+            for note in (content.get('annotations') or []) if isinstance(content,dict) else []:
+                if isinstance(note,dict):note.pop('speaker',None)
+    return raw
 
 
 def add_local_speakers(path,options,saved,refresh=False):
@@ -96,9 +148,10 @@ def add_local_speakers(path,options,saved,refresh=False):
     print('Separating speakers on this machine',flush=True)
     try:found=diarize(path,options,refresh=refresh)
     except (ASRResponseError,RuntimeError,ValueError,OSError,subprocess.SubprocessError) as error:
-        raise ASRResponseError(f'Local diarization failed: {error}. The Gemini transcript is saved; run the same command again '
+        again='run the same command again'+(' without --force' if refresh else '')
+        raise SpeakerStepError(f'Local diarization failed: {error}. The Gemini transcript is saved; {again} '
                                'to repeat only this step, or set stages.asr.options.diarize to false') from None
-    full='channels' in found and found['channels_used']>=found['channels']
+    full='channels' in found and found.get('channels_used',0)>=found['channels']
     if full:
         print(f'[WARN] {chosen["diarizer"]} used all {found["channels"]} speaker channels; speakers beyond that are merged. '
               'Use the community-1 diarizer for this recording.',flush=True)
@@ -120,23 +173,31 @@ def apply_local_speakers(tokens,turns):
 
 
 def replayed(contract,raws,cache):
-    """(raws, whether they carry speakers) for a stored result, without running anything."""
+    """(raws, whether to label speakers) for a stored result, without running anything.
+
+    Labels are asked for and absent when the local step failed or its file is gone, so that the result says so.
+    """
     if contract['model']!=FILE_MODEL:return raws,False
+    made=(stored(cache,RUN) or {}).get('made')
+    if made in ('off','over_limit'):return raws,False
     if contract.get('options',{}).get('speakers')=='builtin':return raws,True
-    try:local=json.loads((Path(cache)/LOCAL_SPEAKERS).read_text(encoding='utf-8'))
-    except (OSError,ValueError):return raws,False
-    return [(index,{**raw,'local_speakers':local}) for index,raw in raws],True
+    # The request did not ask Gemini for speakers: whatever labels it sent are not shown.
+    raws=[(index,without_labels(raw)) for index,raw in raws]
+    local=stored(cache,LOCAL_SPEAKERS)
+    if local and {'turns','overlaps','speaker_limit_reached'}<=set(local):
+        return [(index,{**raw,'local_speakers':local}) for index,raw in raws],True
+    return raws,made=='local'
 
 
-def cache_identity(options,speakers):
-    """Only what changes the paid response: how fast to send, how long to wait and who labels the speakers do not."""
-    identity={k:v for k,v in options.items() if k not in ('request_timeout_seconds','diarize')}
-    if 'provider_options' in identity:
-        providers=dict(identity['provider_options'] or {});providers.pop('local',None)
-        kept={k:v for k,v in providers.pop('gemini',{}).items() if k not in ('send_speed','diarizer')}
-        if kept:providers['gemini']=kept
-        identity['provider_options']=providers or None
-    if speakers and not local_diarization(options):identity['speakers']='builtin'
+def cache_identity(model,options,speakers):
+    """Only what changes the paid request or what it keeps. Anything else must not make the recording paid again."""
+    from src.core.speech.gemini_live import TRANSLATE_MODEL
+    identity={}
+    if options.get('language'):identity['language']=options['language'].lower()
+    if model==TRANSLATE_MODEL:
+        if options.get('translation_target'):identity['translation_target']=options['translation_target'].lower()
+        if options_for(options).get('save_translated_audio'):identity['save_translated_audio']=True
+    if model==FILE_MODEL and speakers and not local_diarization(options):identity['speakers']='builtin'
     return identity
 
 
@@ -252,6 +313,10 @@ class GeminiAdapter(SpeechAdapter):
         found=[{'code':'incomplete_response','status':status}] if status in ('incomplete','requires_continuation') else []
         if isinstance(raw.get('steps'),list) and any(t.get('mismatch') for t in _tokens(raw['steps'])[0]):
             found.append({'code':'word_annotations_mismatch'})
+        local=raw.get('local_speakers')
+        if local and local.get('turns') and isinstance(raw.get('steps'),list):
+            tokens=_tokens(raw['steps'])[0]
+            if tokens and all(t['start_ms'] is None for t in tokens):found.append({'code':'speaker_times_missing'})
         for piece in raw.get('pieces') or []:
             codes=(['unfinalized_speech'] if piece.get('unfinalized') else [])+piece.get('issues',[])
             found+=[{'code':code,'start':piece['start']/32000,'end':piece['end']/32000} for code in codes]

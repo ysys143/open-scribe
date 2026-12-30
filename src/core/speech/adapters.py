@@ -155,7 +155,9 @@ def hosted_options(options):
     return {**options,'provider_options':{k:v for k,v in providers.items() if k!='local'} or None}
 
 
-def single_request(config,source,model,options,provider,enabled,timestamps,refresh=False,discard_pending=False):
+def single_request(config,source,model,options,provider,enabled,timestamps,refresh=False,discard_pending=False,
+                   cached_only=False):
+    import json
     from src.core.speech.audio import get_audio_duration
     from src.core.speech.checkpoint import Checkpoint
     import time,threading
@@ -176,9 +178,11 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
                   'local':adapter_for(provider).identity(model,options,enabled)}
     elif provider=='gemini':
         from src.core.speech.gemini import cache_identity,speakers_for
-        enabled=speakers_for(model,options,enabled,duration)
-        identity=cache_identity(options,enabled)
-    cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'})
+        asked,enabled=enabled,speakers_for(model,options,enabled,duration)
+        over_limit=asked and not enabled
+        identity=cache_identity(model,options,enabled)
+    contract={'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'}
+    cache=Checkpoint(config.TRANSCRIPT_PATH,source,contract)
     if provider=='soniox':
         adapter=SonioxAdapter(cache.root/'pending.json');adapter.tidy(cache.root/'0.json')
         if discard_pending:adapter.abandon()
@@ -188,9 +192,21 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         if discard_pending:adapter.abandon()
     else:adapter=adapter_for(provider)
     if provider=='local':adapter.refresh=refresh
+    if provider=='gemini':
+        from src.core.speech import gemini
+        if model==gemini.FILE_MODEL and identity.get('speakers')!='builtin' and not refresh and not cache.has(0):
+            # A response with Gemini's labels has the same words: it serves a run that does not use them.
+            labelled=Checkpoint.locate(config.TRANSCRIPT_PATH,source,{**contract,'options':{**identity,'speakers':'builtin'}})/'0.json'
+            if labelled.is_file():
+                print('Using the words of the saved Gemini response; nothing is sent',flush=True)
+                cache.write(0,gemini.without_labels(json.loads(labelled.read_text(encoding='utf-8'))))
     print('Single request; transcript streaming disabled. ASR progress: '+str(cache.root),flush=True)
     if cache.has(0) and not refresh:raw=cache.read(0)
     else:
+        if cached_only:
+            from src.core.speech.gemini import NeedsPayment
+            raise NeedsPayment('These speakers need a new Gemini request, which is billed; the saved transcript is '
+                               'unchanged. Add --force to send it.')
         done=threading.Event();started=time.monotonic()
         def waiting():
             # A live adapter shows the words as they arrive instead.
@@ -201,10 +217,14 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         try:raw=adapter.request(source,model,options,enabled)
         finally:done.set();thread.join()
         cache.write(0,raw)
+        # Speakers found for an earlier response do not belong to this one.
+        if provider=='gemini':(cache.root/gemini.LOCAL_SPEAKERS).unlink(missing_ok=True)
         if provider in ('soniox','gemini'):adapter.finish()
-    if provider=='gemini' and enabled:
-        from src.core.speech import gemini
-        if gemini.local_diarization(options):
+    if provider=='gemini' and model==gemini.FILE_MODEL:
+        local=enabled and gemini.local_diarization(options)
+        # Before the local step, so that a failure there still says local speakers were wanted.
+        gemini.record_run(cache.root,options,'over_limit' if over_limit else 'off' if not enabled else 'local' if local else 'builtin')
+        if local:
             raw={**raw,'local_speakers':gemini.add_local_speakers(source,options,cache.root/gemini.LOCAL_SPEAKERS,refresh)}
     result=assemble([(0,raw)],model,adapter,timestamps,enabled)
     if provider=='gemini':
@@ -212,8 +232,15 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         for issue in result.asr_issues:
             if issue['code']=='diarization_missing':print('[warn] no speaker labels came back; the transcript is marked partial',flush=True)
     if all(i.get('code')=='empty_asr_response' for i in result.asr_issues) and not adapter.normalize(raw)['text'].strip():raise ASRResponseError('No ASR text; original response saved at '+str(cache.root))
+    if provider=='local':
+        from src.core.speech.local.adapter import warning_text
+        found=adapter.issues(raw);result.asr_issues+=found
+        for issue in found:print('[WARN] '+warning_text(model,issue),flush=True)
     from src.core.speech.labels import friendly_speakers
     result=friendly_speakers(result)
+    if provider=='gemini' and model==gemini.FILE_MODEL:
+        result.speaker_setting=gemini.speaker_setting(options)
+        result.asr_notes=[gemini.OVER_LIMIT_NOTE] if over_limit else []
     result.asr_cache=str(cache.root)
     result.translation_target=options.get('translation_target')
     print(str(result),flush=True)

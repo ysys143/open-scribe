@@ -24,11 +24,21 @@ def write_json(path,value):
         if os.path.exists(name):os.unlink(name)
 
 
+def _identity(source,contract):
+    return {'source_sha256':file_sha(source),'contract':contract}
+
+
 class Checkpoint:
-    def __init__(self,root,source,contract):
-        identity={'source_sha256':file_sha(source),'contract':contract}
+    @staticmethod
+    def locate(root,source,contract,identity=None):
+        """Where the responses for this source and contract are kept, without creating anything."""
+        identity=identity or _identity(source,contract)
         key=hashlib.sha256(json.dumps(identity,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-        self.root=Path(root)/'.asr-cache'/key
+        return Path(root)/'.asr-cache'/key
+
+    def __init__(self,root,source,contract):
+        identity=_identity(source,contract)
+        self.root=self.locate(root,source,contract,identity)
         self.root.mkdir(parents=True,exist_ok=True,mode=0o700)
         write_json(self.root/'source.json',identity)
     def has(self,index):return (self.root/f'{index}.json').is_file()

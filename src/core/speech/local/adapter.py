@@ -8,8 +8,20 @@ from src.core.speech.local.engines import ENGINES, check_language
 from src.core.speech.local.merge import spaced_words
 
 
+def warning_text(model, issue):
+    if issue['code'] == 'untimed_text':
+        return (f'{issue["pieces"]} pieces of the transcript had no word time; they take the time and speaker of the '
+                'word before them.')
+    reason = ('more than one language was heard' if issue['code'] == 'language_mixed'
+              else 'the language could not be told with confidence')
+    return f'{model}: {reason}; check the transcript, or pass --language to fix one language.'
+
+
 class LocalAdapter(SpeechAdapter):
     refresh = False  # --force: separate speakers again, too
+
+    def issues(self, raw):
+        return list(raw.get('warnings') or [])
 
     def preflight(self, model, options, diarize):
         """Fail before any work: unsupported language, unknown setting, missing runtime."""
@@ -49,17 +61,14 @@ class LocalAdapter(SpeechAdapter):
             raise runtime.LocalRuntimeError(f'{model} returned text without word times')
         text, words = spaced_words(data.get('text', ''), words)
         untimed = sum(1 for unit in words if unit.pop('untimed', False))
-        if untimed:
-            print(f'[WARN] {untimed} pieces of the transcript had no word time; they take the time and speaker of the '
-                  'word before them.', flush=True)
+        doubts = []
         doubt = data.get('language_warning')
         if doubt:
-            reason = ('more than one language was heard' if doubt == 'mixed'
-                      else 'the language could not be told with confidence')
-            print(f'[WARN] {model}: {reason}; check the transcript, or pass --language to fix one language.',
-                  flush=True)
+            doubts.append({'code': 'language_mixed' if doubt == 'mixed' else 'language_uncertain'})
+        if untimed:
+            doubts.append({'code': 'untimed_text', 'pieces': untimed})
         result = {'text': text, 'words': words, 'verbatim_spacing': True,
-                  'language': data.get('language') or language, 'speaker_turns': []}
+                  'language': data.get('language') or language, 'speaker_turns': [], 'warnings': doubts}
         if diarize and words:
             print(f'[{model}] separating speakers', flush=True)
             found = diarization.add_speakers(path, words, options, refresh=self.refresh)

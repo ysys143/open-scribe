@@ -52,10 +52,26 @@ def saved_translation_target(job):
     except (OSError,ValueError):return None
 
 
-def asr_status_record(text_sha256,issues,cache_path,translation_target,language=None):
+def mark_speakers_pending(job):
+    """The saved transcript predates a paid response whose speaker step failed: the next run must do that step."""
+    path=Path(job['transcript_path'])
+    status=path.with_name(path.stem+'_asr_status.json')
+    try:record=json.loads(status.read_text(encoding='utf-8'))
+    except (OSError,ValueError):record={}
+    write_json(status,{**record,'speakers':'pending'})
+
+
+def print_notes(notes):
+    from src.core.speech.gemini import NOTE_TEXT
+    for note in notes or []:print('[INFO] '+NOTE_TEXT.get(note['code'],note['code']))
+
+
+def asr_status_record(text_sha256,issues,cache_path,translation_target,language=None,speakers=None,notes=None):
     record={'text_sha256':text_sha256,'issues':issues,'cache_path':cache_path}
     if translation_target:record['translation_target']=translation_target
     if language:record['language']=language
+    if speakers:record['speakers']=speakers
+    if notes:record['notes']=notes
     return record
 
 
@@ -360,13 +376,26 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         print(f"\n[INFO] 저장된 전사의 언어가 {language}가 아니어서 다시 전사합니다")
         retranslate = True
 
+    # Gemini file model: how speakers are made can change without the recording being sent again.
+    from src.core.speech import gemini
+    respeaker = False
+    if (args.engine == gemini.FILE_MODEL and not args.force and not retranslate and existing_job
+            and existing_job.get('transcription_completed') and Path(existing_job.get('transcript_path') or '').is_file()):
+        made = saved_status(existing_job,'speakers')
+        if made:
+            from src.core.providers.models import stage
+            respeaker = made != gemini.speaker_setting(stage('asr').get('options',{}))
+            if respeaker:
+                print('\n[INFO] 화자 설정이 바뀌어 저장된 Gemini 응답으로 화자 단계만 다시 합니다 (요약은 다시 만들지 않습니다)')
+
     if existing_job:
         job_id = existing_job['id']
         if not args.force:
             print("\n[DB] Checking existing progress...")
             # If fully completed, just return
-            if existing_job['status'] == 'completed' and existing_job['transcription_completed'] and not retranslate:
+            if existing_job['status'] == 'completed' and existing_job['transcription_completed'] and not retranslate and not respeaker:
                 print(f"[OK] Transcription already completed: {existing_job['transcript_path']}")
+                print_notes(saved_status(existing_job,'notes'))
                 if ((not args.summary or existing_job['summary_completed'])
                         and (not args.srt or existing_job.get('srt_completed'))
                         and (not args.translate or existing_job.get('translation_path'))):
@@ -430,7 +459,8 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         from src.core.speech.labels import save_context,restore_context,replace_names,digest
 
         translation_target=None;recorded_language=None  # the language the saved transcript was heard in
-        if existing_job and existing_job.get('transcription_completed') and not args.force and not retranslate:
+        speakers_made=None;asr_notes=[]
+        if existing_job and existing_job.get('transcription_completed') and not args.force and not retranslate and not respeaker:
             if existing_job.get('transcript_path') and Path(existing_job['transcript_path']).exists():
                 print("\n[CACHE] 저장된 전사 결과 사용")
                 transcript_path = Path(existing_job['transcript_path'])
@@ -444,11 +474,18 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                     if status_record.get('text_sha256')==digest(transcription):
                         translation_target=status_record.get('translation_target')
                         recorded_language=status_record.get('language')
+                        speakers_made=status_record.get('speakers');asr_notes=status_record.get('notes',[])
+                        print_notes(asr_notes)
                         asr_issues=status_record.get('issues',[]);asr_cache=status_record.get('cache_path')
                         if asr_issues:
                             from src.core.speech.checkpoint import ASRResult
                             if type(transcription) is str:transcription=ASRResult(transcription)
                             transcription.asr_issues=asr_issues
+                            if args.engine.startswith('local/'):
+                                from src.core.speech.local.adapter import warning_text
+                                for issue in asr_issues:
+                                    if issue['code'] in ('language_mixed','language_uncertain','untimed_text'):
+                                        print('[WARN] '+warning_text(args.engine,issue))
                     elif existing_job['status']=='partial':
                         raise ASRResponseError('Partial transcript metadata changed; review it before retrying')
                 elif existing_job['status']=='partial':
@@ -469,6 +506,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
             refresh_kwargs=({'refresh':args.force,'translation_target':translate_to,'discard_pending':args.discard_pending,
                              'language':getattr(args,'language',None)}
                             if isinstance(transcriber,ModernTranscriber) else {})
+            if respeaker:refresh_kwargs['cached_only']=True
             try:
                 # YouTube Transcript API uses URL directly, not audio file
                 if args.engine == 'youtube-transcript-api':
@@ -489,12 +527,20 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                         return_timestamps=args.timestamp,
                         **refresh_kwargs
                     )
-            except Exception:
+            except gemini.NeedsPayment as error:
+                print(f'[INFO] {error}')
+                return existing_job['status'] == 'completed'
+            except Exception as error:
+                if (isinstance(error,gemini.SpeakerStepError) and args.force and existing_job
+                        and existing_job.get('transcription_completed') and existing_job.get('transcript_path')):
+                    mark_speakers_pending(existing_job)
                 db.update_job_status(job_id,'failed')
                 raise
             asr_issues=getattr(transcription,'asr_issues',[])
             asr_cache=getattr(transcription,'asr_cache',None)
             translation_target=getattr(transcription,'translation_target',None)
+            speakers_made=getattr(transcription,'speaker_setting',None)
+            asr_notes=getattr(transcription,'asr_notes',[])
 
             if not transcription or not transcription.strip():  # Check for empty transcription
                 print("Error: Transcription failed")
@@ -503,12 +549,16 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
             # Save transcription
             transcript_path = config.TRANSCRIPT_PATH / f"{safe_title}.txt"
+            if respeaker:
+                # Speaker names written into the old transcript would otherwise be lost.
+                old=Path(existing_job['transcript_path']).read_text(encoding='utf-8')
+                if old!=str(transcription):save_text_file(old,config.TRANSCRIPT_PATH/f'{safe_title}_raw_{digest(old)[:12]}.txt')
             save_text_file(transcription, transcript_path)
             save_context(speaker_path,transcription)
             print(f"\nTranscript saved: {transcript_path}")
 
             recorded_language=language
-            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language))
+            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language, speakers_made, asr_notes))
             # Update transcription status
             db.update_transcription_status(job_id, True, str(transcript_path))
 
@@ -539,7 +589,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                         if not raw_path.exists():save_text_file(transcription,raw_path)
                         save_text_file(named,transcript_path)
                         transcription=named
-                        write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language))
+                        write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language, speakers_made, asr_notes))
                         print(f'Speaker labels updated: {transcript_path} (inferred; original: {raw_path})')
                     if asr_issues:
                         summary_text=f'[확인 필요 전사 기반 요약: ASR 확인 필요 항목 {len(asr_issues)}개가 있습니다.]\n\n'+str(summary_text)
@@ -560,6 +610,9 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
                     failed_stages.append("summary")
                     print("Warning: Summary generation failed")
                     db.update_summary_status(job_id, False, None)
+
+        if respeaker and summary_text is None:
+            summary_text = existing_job.get('summary')
 
         # Generate SRT if requested
         srt_path = None
@@ -657,7 +710,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
 
         # Update overall job status
         if transcription and transcription.strip():  # Check for non-empty transcription
-            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language))
+            write_json(asr_status_path, asr_status_record(digest(transcription), asr_issues, asr_cache, translation_target, recorded_language, speakers_made, asr_notes))
             db.update_job_status(job_id, 'partial' if asr_issues or failed_stages else 'completed', str(transcript_path), summary_text)
 
         # Clean up temp audio if not keeping
