@@ -1,5 +1,6 @@
 """Explicit model capabilities and transport-specific normalization."""
 from dataclasses import dataclass
+from pathlib import Path
 import json
 import httpx
 from typing import TypedDict
@@ -11,7 +12,7 @@ class NormalizedTranscript(TypedDict,total=False):
     diarization_status:str
 
 from src.core.providers.models import ASR_MODELS,credential,post
-from src.core.speech.checkpoint import ASRResponseError,response_text,write_json
+from src.core.speech.checkpoint import ASRResponseError,Checkpoint,file_sha,response_text,write_json
 
 @dataclass(frozen=True)
 class ModelSpec:
@@ -165,6 +166,41 @@ def hosted_options(options):
     return {**options,'provider_options':{k:v for k,v in providers.items() if k not in ON_DEVICE_SETTINGS} or None}
 
 
+def soniox_identity(options):
+    """What of the options makes the Soniox cache key: not who separates the speakers, of this or another service."""
+    identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
+    if identity.get('provider_options'):
+        providers={}
+        for name,chosen in identity['provider_options'].items():
+            if name in ON_DEVICE_SETTINGS:continue
+            if name in ('daglo','gemini') and isinstance(chosen,dict):
+                chosen={k:v for k,v in chosen.items() if k!='diarizer'}
+                if not chosen:continue
+            providers[name]=chosen
+        identity['provider_options']=providers or None
+    return identity
+
+
+def stored_soniox(root,source,contract):
+    """The contract of this request's response or unfinished job: `contract`, or one it is the same request as.
+
+    Keys made before held settings that send nothing differently: other services' speakers, diarize said as true.
+    """
+    def held(folder):return (folder/'0.json').is_file() or (folder/'pending.json').is_file()
+    def request(options):
+        return {k:v for k,v in soniox_identity(options).items() if not (k=='diarize' and v in (None,True))}
+    if held(Checkpoint.locate(root,source,contract)) or not (Path(root)/'.asr-cache').is_dir():return contract
+    sha=file_sha(source);found=[]
+    for state in Path(root).glob('.asr-cache/*/source.json'):
+        try:
+            meta=json.loads(state.read_text(encoding='utf-8'));other=meta['contract']
+            same=(meta['source_sha256']==sha and other['provider']=='soniox' and other['model']==contract['model']
+                  and request(other['options'])==request(contract['options']))
+        except (OSError,ValueError,KeyError,TypeError):continue
+        if same and held(state.parent):found.append((state.parent.stat().st_mtime_ns,state.parent.name,other))
+    return max(found)[2] if found else contract
+
+
 def has_labels(adapter,raw):
     """Whether a stored response carries the service's own speaker labels."""
     return any(word.get('speaker_id') is not None for word in adapter.normalize(raw).get('words') or [])
@@ -207,7 +243,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
             except (ASRResponseError,RuntimeError,ValueError) as error:
                 raise ASRResponseError(f'{error}. provider_options.soniox.diarizer is local; nothing was sent') from None
         # A longer wait must still find the pending job, so it is not part of the cache identity.
-        identity={k:v for k,v in hosted_options(options).items() if k!='request_timeout_seconds'}
+        identity=soniox_identity(options)
     elif provider=='local':
         # Refuse before hashing or caching anything; a changed model or setting is a new result.
         language=adapter_for(provider).preflight(model,options,enabled)[1]
@@ -224,6 +260,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         daglo.check_settings(options)
         identity=daglo.cache_identity(options,enabled)
     contract={'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'}
+    if provider=='soniox':contract=stored_soniox(config.TRANSCRIPT_PATH,source,contract)
     cache=Checkpoint(config.TRANSCRIPT_PATH,source,contract)
     if provider=='soniox':
         adapter=SonioxAdapter(cache.root/'pending.json');adapter.tidy(cache.root/'0.json')

@@ -47,4 +47,41 @@ class WordTests(unittest.TestCase):
         said=[token('좋',0,200),token('아요.',200,900),{'text':'Good.','speaker':'1','translation_status':'translation'}]
         self.assertEqual(speakers(said,[(0,.2,'a'),(.2,1,'b')]),'bbb')
 
+
+class OtherServicesTests(F.SonioxCli):
+    def test_local_chosen_for_every_service_reuses_the_stored_response(self):
+        self.run_cli()
+        self.options={'provider_options':ALL_LOCAL};said=self.run_cli()
+        self.assertNotIn('--force',said);self.assertIn('화자 3',self.saved()[0])
+        self.assertEqual((self.creates(),len(self.runs)),(1,1))
+
+    def test_adding_another_services_setting_after_an_interruption_sends_nothing(self):
+        self.options=self.LOCAL;self.found=KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):self.run_cli()
+        self.found=None;self.options={'provider_options':ALL_LOCAL};self.run_cli()
+        self.assertEqual(self.creates(),1)
+
+    def test_a_response_stored_while_another_services_setting_was_in_the_key_is_found(self):
+        self.options={'provider_options':{'daglo':{'diarizer':'local'}}}
+        from src.core.speech import adapters
+        as_before=lambda options:{k:v for k,v in options.items() if k!='request_timeout_seconds'}
+        with patch.object(adapters,'soniox_identity',as_before):
+            self.run_cli()                                          # as the key was made before
+        self.options={'provider_options':ALL_LOCAL};self.run_cli()
+        self.assertIn('화자 3',self.saved()[0]);self.assertEqual(self.creates(),1)
+
+    def test_saying_diarize_true_is_the_same_request_as_leaving_it_out(self):
+        self.run_cli()
+        self.options={**self.LOCAL,'diarize':True};said=self.run_cli()
+        self.assertNotIn('--force',said);self.assertEqual((self.creates(),len(self.runs)),(1,1))
+
+
+class MixTests(unittest.TestCase):
+    def test_daglo_and_gemini_keys_ignore_every_speaker_setting(self):
+        from src.core.speech import daglo
+        options={'provider_options':ALL_LOCAL}
+        self.assertEqual(daglo.cache_identity(options,True),daglo.cache_identity({},True))
+        self.assertEqual(gemini.cache_identity(gemini.FILE_MODEL,options,True,60),
+                         gemini.cache_identity(gemini.FILE_MODEL,{},True,60))
+
 if __name__=='__main__':unittest.main()
