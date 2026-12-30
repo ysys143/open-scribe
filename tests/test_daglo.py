@@ -182,6 +182,7 @@ class RequestTests(Case):
         self.run_request()
         self.assertEqual(len(notices()),2)
         self.assertLess(self.output.getvalue().rindex('cannot be deleted'),self.output.getvalue().rindex('Upload 100%'))
+        self.assertIn('use it to improve the service',notices()[0])
         self.run_request();self.run_request(diarize=False)
         self.assertEqual(len(notices()),2)
         self.assertEqual(list((self.folder/'out').rglob('daglo-notice*')),[])

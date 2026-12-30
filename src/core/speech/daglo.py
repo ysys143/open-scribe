@@ -32,7 +32,9 @@ LANGUAGES={'ko':'ko-KR','en':'en-US','ja':'ja-JP','zh':'cmn-Hans-CN','de':'de-DE
            'id':'id-ID','fa':'fa-IR','cs':'cs-CZ'}
 FAILED=('input_error','transcript_error','file_error')
 REJECTED=('input_error','file_error')     # about the file itself: sending it again would fail again
-NOTICE='[INFO] Daglo: this upload cannot be deleted, and how long it is kept is not documented.'
+# Article 13 of the API terms (https://developers.daglo.ai/terms), read 2026-12-30.
+NOTICE=('[INFO] Daglo: this upload cannot be deleted. Its API terms (article 13) let the company store it and use it '
+        'to improve the service; how long it is kept is not documented.')
 MAY_BE_BILLED='It may have been billed; --discard-pending sends the recording again'
 
 

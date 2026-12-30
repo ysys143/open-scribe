@@ -227,6 +227,8 @@ Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄
 `providers.daglo.api_key_file`과 `DAGLO_API_KEY` 변수 참조를 사용합니다. 분당 10원(부가세 별도)입니다.
 
 **Daglo에 올린 녹음과 전사 결과는 삭제할 수 없습니다.** API에 삭제 요청이 없고 보관 기간이 문서에 없습니다.
+[Daglo API 이용약관](https://developers.daglo.ai/terms) 제13조는 입력한 데이터를 저장해 품질 개선 등에 활용할 수 있다고
+정합니다(2026-12-30 확인).
 지워야 할 수 있는 녹음은 보내지 마세요. 업로드할 때마다 그 직전에 한 줄로 알리며, 묻거나 멈추지 않습니다.
 
 - 언어: `--language` 또는 `stages.asr.options.language`(두 글자). 지정하지 않으면 `ko-KR`을 보냅니다. 영어 녹음은
