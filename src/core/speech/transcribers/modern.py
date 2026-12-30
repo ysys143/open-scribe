@@ -33,9 +33,13 @@ class ModernTranscriber(BaseTranscriber):
         return provider=='local' or bool(credential(provider))
     def missing_key(self):
         provider=self._provider()
-        name=settings().get('providers',{}).get(provider,{}).get('api_key_env') or provider.upper()+'_API_KEY'
+        def key(p):return settings().get('providers',{}).get(p,{}).get('api_key_env') or p.upper()+'_API_KEY'
+        name=key(provider)
+        direct=(f' (or providers.openai.api_key_file with {key("openai")} for a direct connection)'
+                if provider=='openrouter' and self.selected=='openai/gpt-transcribe'
+                and stage('asr').get('provider','auto')=='auto' else '')
         return (f'no key for {provider}: set providers.{provider}.api_key_file in settings.json to a file with {name}, '
-                f'or the environment variable {name}. --engine selects another engine')
+                f'or the environment variable {name}{direct}. --engine selects another engine')
     def transcribe(self,audio_path,stream=False,return_timestamps=False,**kwargs):
         if not self.validate_audio_file(audio_path):raise ValueError('audio file is missing')
         duration=get_audio_duration(audio_path)
