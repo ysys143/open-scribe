@@ -71,6 +71,14 @@ class CohereWorkerTests(Folder):
         for one,next_one in zip(covered,covered[1:]):self.assertAlmostEqual(one[1],next_one[0])
         self.assertEqual(self.heard.count((0,150)),1)                 # the others are not done again
 
+    def test_a_word_outside_the_vocabulary_is_one_interval_too(self):
+        data,_=self.run_worker(bad=[350],message='Piece outside CTC vocabulary: x')
+        gap,=data['failed_segments']
+        self.assertTrue(gap['start']<=350<gap['end'],gap)
+        self.assertIn('p0 p150',data['text'])
+        # Cutting cannot be counted on to help here: it stops at the smallest size, a few calls for that piece only.
+        self.assertLessEqual(len(self.heard),10)
+
     def test_another_kind_of_error_is_not_retried(self):
         with self.assertRaisesRegex(ValueError,'vocabulary do not match'):
             self.run_worker(bad=[10],message='Tokenizer and word timestamp vocabulary do not match')

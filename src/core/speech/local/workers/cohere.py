@@ -20,8 +20,8 @@ from mlx_audio.stt import load
 from mlx_audio.stt.models.cohere_asr_v2 import alignment
 
 GAP = ' [전사 실패 구간: 확인 필요]'
-# Only these are about one stretch of audio; anything else is raised as it is.
-ABOUT_THE_AUDIO = ('Not enough audio frames', 'No feasible word boundary alignment')
+# Only these are about one stretch of audio or its text; anything else is raised as it is.
+ABOUT_THE_AUDIO = ('Not enough audio frames', 'No feasible word boundary alignment', 'Piece outside CTC vocabulary')
 RATE = 16000
 
 
