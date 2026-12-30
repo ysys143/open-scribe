@@ -46,7 +46,11 @@ def api_key():
 
 def redact(value):
     """Google error messages can quote the key: remove it from whatever the server sends back."""
-    key=credential('gemini')
+    return redact_key(value,credential('gemini'))
+
+
+def redact_key(value,key):
+    """`value` with every spelling of `key` replaced, at any depth."""
     if not key:return value
     forms=sorted({key,quote(key,safe=''),quote(key),quote_plus(key)},key=len,reverse=True)
     pattern=re.compile('|'.join(map(re.escape,forms)),re.IGNORECASE)
@@ -72,11 +76,11 @@ def check_settings(options):
                                f'the valid ones are {", ".join(SETTINGS)}')
 
 
-def local_diarization(options):
-    """Whether this machine separates the speakers; only when chosen, otherwise Gemini does."""
-    value=options_for(options).get('diarizer','builtin')
+def local_diarization(options,provider='gemini'):
+    """Whether this machine separates the speakers; only when chosen, otherwise the service does."""
+    value=(options.get('provider_options') or {}).get(provider,{}).get('diarizer','builtin')
     if value not in ('builtin','local'):
-        raise ASRResponseError('stages.asr.options.provider_options.gemini.diarizer must be builtin or local')
+        raise ASRResponseError(f'stages.asr.options.provider_options.{provider}.diarizer must be builtin or local')
     return value=='local'
 
 
@@ -111,7 +115,8 @@ class NeedsPayment(ASRResponseError):
 def speaker_setting(options,model=None):
     """What was asked about speakers, as recorded next to a transcript: a change means doing that step again."""
     if options.get('diarize') is False:return 'off'
-    if not str(model).startswith('local/') and not local_diarization(options):return 'builtin'
+    provider='daglo' if str(model).startswith('daglo/') else 'gemini'
+    if not str(model).startswith('local/') and not local_diarization(options,provider):return 'builtin'
     from src.core.speech.local.diarization import diarization_options
     return 'local '+json.dumps(diarization_options(options),sort_keys=True)
 
