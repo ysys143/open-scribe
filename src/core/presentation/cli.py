@@ -3,6 +3,7 @@ Command-line interface for Open-Scribe
 """
 
 import argparse
+import re
 import json
 import os
 import sys
@@ -23,8 +24,8 @@ from src.core.postprocess.translator import SubtitleTranslator
 from src.integrations import notion as notion
 
 def language_code(value):
-    if not (len(value)==2 and value.isascii() and value.isalpha()):
-        raise argparse.ArgumentTypeError('two-letter language code required, for example ko')
+    if not re.fullmatch('[A-Za-z]{2,3}(-[A-Za-z]{2,4})?',value):
+        raise argparse.ArgumentTypeError('language code required, for example ko')
     return value.lower()
 
 
@@ -137,7 +138,7 @@ Settings:
         '--translate-to',
         metavar='LANG',
         type=language_code,
-        help='Soniox 전사와 함께 번역 (soniox 모델 전용, 예: ko). --translate(LLM 번역)와 별개'
+        help='전사와 함께 번역 (soniox 또는 google/gemini-4-live-translate 전용, 예: ko). --translate(LLM 번역)와 별개'
     )
 
     parser.add_argument(
@@ -268,8 +269,11 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
         raise ValueError('복사하려면 settings.json에 copy_to_path를 지정하세요.')
 
     translate_to=getattr(args,'translate_to',None)
-    if translate_to and not args.engine.startswith('soniox/'):
-        print("Error: --translate-to requires a Soniox engine (--engine soniox/stt-async-v6)")
+    if translate_to and not args.engine.startswith(('soniox/','google/gemini-4-live-translate')):
+        print("Error: --translate-to requires --engine soniox/stt-async-v6 or google/gemini-4-live-translate")
+        return False
+    if translate_to and args.engine.startswith('soniox/') and len(translate_to)!=2:
+        print("Error: Soniox takes a two-letter language code, for example ko")
         return False
 
     # Check if input is a local audio file
@@ -321,7 +325,7 @@ def process_single_video(input_path: str, args, config: Config) -> bool:
     retranslate = bool(translate_to and existing_job and existing_job.get('transcription_completed')
                        and saved_translation_target(existing_job) != translate_to)
     if retranslate:
-        print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 Soniox 전사를 다시 실행합니다")
+        print(f"\n[INFO] 저장된 전사에 {translate_to} 번역이 없어 전사를 다시 실행합니다")
 
     if existing_job:
         job_id = existing_job['id']

@@ -18,8 +18,10 @@ class ModelSpec:
     diarization: str
     default_provider: str='openrouter'
 
-DIARIZING={'elevenlabs/scribe-v2':'elevenlabs','soniox/stt-async-v6':'soniox'}
+DIARIZING={'elevenlabs/scribe-v2':'elevenlabs','soniox/stt-async-v6':'soniox','google/gemini-transcribe-1':'gemini'}
 REGISTRY={m:ModelSpec(m,'supported' if m in DIARIZING else ('unsupported' if 'whisper' in m else 'unverified'), DIARIZING.get(m,'auto')) for m in ASR_MODELS}
+for _live in ('google/gemini-transcribe-live-1','google/gemini-4-live-translate'):
+    REGISTRY[_live]=ModelSpec(_live,'unsupported','gemini')
 
 class SpeechAdapter:
     def normalize(self,data)->NormalizedTranscript:
@@ -80,6 +82,9 @@ def adapter_for(provider):
     if provider=='soniox':
         from src.core.speech.soniox import SonioxAdapter
         return SonioxAdapter()
+    if provider=='gemini':
+        from src.core.speech.gemini import GeminiAdapter
+        return GeminiAdapter()
     return ElevenLabsScribeAdapter() if provider=='elevenlabs' else OpenRouterSTTAdapter()
 
 def policy(model,options,provider='auto'):
@@ -93,6 +98,7 @@ def policy(model,options,provider='auto'):
     allowed={'openrouter','auto'}
     if model=='elevenlabs/scribe-v2':allowed={'openrouter','elevenlabs'}
     if model=='soniox/stt-async-v6':allowed={'soniox'}
+    if model.startswith('google/'):allowed={'gemini'}
     if model in ('openai/gpt-transcribe','openai/whisper-1'):allowed.add('openai')
     if provider not in allowed:raise ASRResponseError('Unsupported model/provider binding: '+model+'/'+provider)
     if provider=='elevenlabs' and model!='elevenlabs/scribe-v2':raise ASRResponseError('Model not supported by ElevenLabs adapter')
@@ -139,9 +145,14 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         if duration>MAX_SECONDS:raise ASRResponseError('Input exceeds the Soniox 300 minute limit; not split')
         # A longer wait must still find the pending job, so it is not part of the cache identity.
         identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
+    elif provider=='gemini':identity={k:v for k,v in options.items() if k!='request_timeout_seconds'}
     cache=Checkpoint(config.TRANSCRIPT_PATH,source,{'version':2,'provider':provider,'model':model,'options':identity,'mode':'single'})
     if provider=='soniox':
         adapter=SonioxAdapter(cache.root/'pending.json');adapter.tidy(cache.root/'0.json')
+        if discard_pending:adapter.abandon()
+    elif provider=='gemini':
+        from src.core.speech.gemini import prepare
+        adapter=prepare(model,options,enabled,duration,cache.root);adapter.tidy(cache.root/'0.json')
         if discard_pending:adapter.abandon()
     else:adapter=adapter_for(provider)
     print('Single request; transcript streaming disabled. ASR progress: '+str(cache.root),flush=True)
@@ -154,8 +165,12 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         try:raw=adapter.request(source,model,options,enabled)
         finally:done.set();thread.join()
         cache.write(0,raw)
-        if provider=='soniox':adapter.finish()
+        if provider in ('soniox','gemini'):adapter.finish()
     result=assemble([(0,raw)],model,adapter,timestamps,enabled)
+    if provider=='gemini':
+        result.asr_issues+=adapter.issues(raw)
+        for issue in result.asr_issues:
+            if issue['code']=='diarization_missing':print('[warn] no speaker labels came back; the transcript is marked partial',flush=True)
     if all(i.get('code')=='empty_asr_response' for i in result.asr_issues) and not adapter.normalize(raw)['text'].strip():raise ASRResponseError('No ASR text; original response saved at '+str(cache.root))
     from src.core.speech.labels import friendly_speakers
     result=friendly_speakers(result)
