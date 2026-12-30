@@ -12,6 +12,11 @@ LOCAL={'gemini':{'diarizer':'local'}}
 OTHER={'gemini':{'diarizer':'local'},'local':{'diarizer':'nemotron-3'}}
 
 
+def without_labels():
+    """A local choice that asks Gemini for no labels, as over 15 minutes and as earlier versions did."""
+    return patch.object(gemini,'asks_labels',lambda options,duration:not gemini.local_diarization(options))
+
+
 class Requests(T.Case):
     """single_request against the mock server."""
     local=T.DiarizationChoiceTests.local
@@ -112,6 +117,7 @@ class LocalStepTests(Requests):
 
     def test_a_new_response_drops_the_speakers_of_the_old_one(self):
         server=self.mock(T.Api());self.local(found=[self.TURNS,RuntimeError('worker died')])
+        patcher=without_labels();patcher.start();self.addCleanup(patcher.stop)
         self.run_request(T.FILE,server,{'provider_options':LOCAL})
         with self.assertRaisesRegex(ASRResponseError,'without --force'):
             self.run_request(T.FILE,server,{'provider_options':LOCAL},refresh=True)
@@ -175,6 +181,9 @@ class Cli(unittest.TestCase):
 
     def creates(self):return len(self.api.bodies)
 
+    def stored_without_labels(self):
+        patcher=without_labels();patcher.start();self.addCleanup(patcher.stop)
+
 
 class CliSpeakerTests(Cli):
     def test_following_the_long_recording_advice_adds_speakers_without_paying(self):
@@ -204,6 +213,7 @@ class CliSpeakerTests(Cli):
         self.assertEqual(self.creates(),1)
 
     def test_labels_only_gemini_can_give_wait_for_force(self):
+        self.stored_without_labels()
         self.options={'provider_options':LOCAL};self.run_cli()
         before=self.saved()[0]
         self.options={'provider_options':None}
@@ -219,6 +229,7 @@ class CliSpeakerTests(Cli):
             self.assertEqual(db.execute('SELECT summary FROM transcription_jobs').fetchone(),('kept',))
 
     def test_local_failure_after_force_says_without_force_and_that_rerun_is_free(self):
+        self.stored_without_labels()
         self.options={'provider_options':LOCAL};self.run_cli()
         self.found=RuntimeError('worker died')
         with self.assertRaisesRegex(ASRResponseError,'same command again without --force'):self.run_cli('--force')
@@ -227,6 +238,7 @@ class CliSpeakerTests(Cli):
         self.assertEqual((self.creates(),len(self.runs),self.saved()[2]),(2,1,'completed'))
 
     def test_first_run_local_failure_is_repeated_for_free(self):
+        self.stored_without_labels()
         self.options={'provider_options':LOCAL};self.found=RuntimeError('worker died')
         with self.assertRaisesRegex(ASRResponseError,'run the same command again to repeat'):self.run_cli()
         self.found=None;self.run_cli()
@@ -253,6 +265,7 @@ class OverwriteTests(Cli):
         self.assertIn(evidence,self.everything(out))
 
     def test_every_edit_is_kept_and_unchanged_files_leave_no_copy(self):
+        self.stored_without_labels()
         out=self.config.TRANSCRIPT_PATH
         self.config.DOWNLOADS_PATH=self.folder/'downloads'
         self.options={'provider_options':LOCAL};self.run_cli('--downloads')
@@ -317,6 +330,7 @@ class NotionTests(NotionCli):
 
 class RepairTests(Cli):
     def failed_local_step(self):
+        self.stored_without_labels()
         self.options={'provider_options':LOCAL};self.found=RuntimeError('worker died')
         with self.assertRaises(ASRResponseError):self.run_cli()
         self.found=None

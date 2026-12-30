@@ -120,6 +120,7 @@ def note_text(note):
     service=SERVICES.get(note.get('provider'),note.get('provider'))
     doubt=(' 이 표시는 말하는 사람이 많으면 믿기 어렵습니다(33명이 발언한 회의에서 8명만 구분).'
            if note.get('provider')=='soniox' else '')
+    if doubt:doubt+=' Soniox 문서상 녹음당 최대 15명까지 구분합니다.'
     return (f'로컬 화자 분리를 실행하지 못했습니다: {note.get("reason")}\n'
             f'  화자 표시는 {service}가 붙인 것입니다.{doubt}\n'
             '  같은 명령을 --force 없이 다시 실행하면 다시 보내지 않고 로컬 분리만 다시 시도합니다. 이 표시를 그대로 쓰려면 '
@@ -209,6 +210,7 @@ def add_local_speakers(path,options,saved,refresh=False,transcript='Gemini trans
               'Use the community-1 diarizer for this recording.',flush=True)
     result={'turns':found['turns'],'speaker_limit_reached':full,
             'overlaps':overlap_intervals(found.get('overlapping_turns') or [],chosen['overlap_min_seconds'],chosen['overlap_merge_gap'])}
+    if found.get('batch_sizes'):result['batch_sizes']=found['batch_sizes']
     write_json(saved,result)
     return result
 
@@ -262,7 +264,13 @@ def replayed(contract,raws,cache):
     return [(index,strip(raw)) for index,raw in raws],labelled or made=='local'
 
 
-def cache_identity(model,options,speakers):
+def asks_labels(options,duration):
+    """Whether the file model is asked for speakers. Also when this machine separates them, as far as Gemini can:
+    measured over seven clips it cost 0.14% more tokens, and the labels are what is left when this machine cannot."""
+    return not local_diarization(options) or duration is not None and duration<=DIARIZE_MAX_SECONDS
+
+
+def cache_identity(model,options,speakers,duration=None):
     """Only what changes the paid request or what it keeps. Anything else must not make the recording paid again."""
     from src.core.speech.gemini_live import TRANSLATE_MODEL
     identity={}
@@ -270,7 +278,7 @@ def cache_identity(model,options,speakers):
     if model==TRANSLATE_MODEL:
         if options.get('translation_target'):identity['translation_target']=options['translation_target'].lower()
         if options_for(options).get('save_translated_audio'):identity['save_translated_audio']=True
-    if model==FILE_MODEL and speakers and not local_diarization(options):identity['speakers']='builtin'
+    if model==FILE_MODEL and speakers and asks_labels(options,duration):identity['speakers']='builtin'
     return identity
 
 
@@ -291,7 +299,7 @@ def prepare(model,options,diarize,duration,root):
         try:check_diarization(options)
         except (ASRResponseError,RuntimeError,ValueError) as error:
             raise ASRResponseError(f'{error}. provider_options.gemini.diarizer is local; nothing was sent') from None
-    return GeminiAdapter(Path(root)/'pending.json',diarize and not local)
+    return GeminiAdapter(Path(root)/'pending.json',diarize and asks_labels(options,duration))
 
 
 def finish_pending(adapter,result,path,model,options,discard=False):

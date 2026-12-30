@@ -218,7 +218,7 @@ def single_request(config,source,model,options,provider,enabled,timestamps,refre
         from src.core.speech.gemini import cache_identity,speakers_for,FILE_MODEL
         asked,enabled=enabled,speakers_for(model,options,enabled,duration)
         over_limit=asked and not enabled
-        identity=cache_identity(model,options,enabled)
+        identity=cache_identity(model,options,enabled,duration)
     elif provider=='daglo':
         from src.core.speech import daglo
         daglo.check_settings(options)

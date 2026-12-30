@@ -11,7 +11,7 @@ import test_daglo as D
 import test_gemini as T
 import test_soniox as S
 from test_gemini_rerun import Cli
-from src.core.speech import daglo,soniox
+from src.core.speech import daglo,gemini,soniox
 from src.core.speech.adapters import ASRResponseError
 from src.core.speech.local import diarization,guard,runtime
 
@@ -71,7 +71,7 @@ class SonioxLocalTests(SonioxCli):
         text,record,status=self.saved()
         self.assertEqual((self.ok,status,self.creates()),(True,'completed',1))
         self.assertIn('화자 2',text);self.assertNotIn('화자 3',text)
-        for part in (NOT_RUN,'MPS backend out of memory','Soniox','믿기 어렵','builtin'):self.assertIn(part,said)
+        for part in (NOT_RUN,'MPS backend out of memory','Soniox','믿기 어렵','최대 15명','builtin'):self.assertIn(part,said)
         self.assertEqual(record['speakers'],'fallback')
         self.assertEqual([n['code'] for n in record['notes']],['local_speakers_fallback'])
         self.assertIn('out of memory',record['notes'][0]['reason'])
@@ -250,11 +250,27 @@ class GeminiFallbackTests(Cli):
         self.found=None;self.run_cli()
         self.assertEqual((len(self.runs),self.creates(),self.saved()[2]),(2,1,'completed'))
 
-    def test_a_first_run_with_local_asks_gemini_for_no_labels_and_so_has_no_fallback(self):
-        self.options=self.LOCAL;self.found=BROKEN
+    def mode(self):return self.api.bodies[0]['generation_config']['transcription_config']['mode']
+
+    def test_up_to_15_minutes_a_first_run_with_local_asks_for_labels_and_falls_back_to_them(self):
+        self.options=self.LOCAL;self.found=BROKEN;said=self.run_cli()
+        self.assertEqual(self.mode()['diarization_mode'],'speaker')
+        self.assertIn(NOT_RUN,said);self.assertIn('화자 2',self.saved()[0])
+        self.found=None;self.run_cli()
+        self.assertEqual((self.saved()[2],self.creates()),('completed',1))
+
+    def test_over_15_minutes_there_are_no_labels_to_ask_for(self):
+        self.duration=901;self.options=self.LOCAL;self.found=BROKEN
         with self.assertRaisesRegex(ASRResponseError,'transcript is saved'):self.run_cli()
-        self.assertNotIn('diarization_mode',self.api.bodies[0]['generation_config']['transcription_config']['mode'])
+        self.assertNotIn('diarization_mode',self.mode())
         self.assertEqual(self.creates(),1)
+
+    def test_a_response_stored_without_labels_is_still_used(self):
+        self.options=self.LOCAL
+        with patch.object(gemini,'DIARIZE_MAX_SECONDS',0):self.run_cli()      # as earlier versions sent it
+        self.options={'provider_options':{**self.LOCAL['provider_options'],'local':{'diarizer':'nemotron-3'}}}
+        self.run_cli()
+        self.assertEqual((self.creates(),len(self.runs),self.saved()[2]),(1,2,'completed'))
 
 
 class DagloCli(Cli):

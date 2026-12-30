@@ -8,6 +8,7 @@ from src.core.speech.local.adapter import warning_text
 
 class StoppedForPayment(Cli):
     def stop(self,*extra):
+        self.stored_without_labels()
         self.options={'provider_options':LOCAL};self.run_cli()
         self.options={'provider_options':None}
         with patch('src.core.presentation.cli.generate_summary') as summary:said=self.run_cli(*extra)

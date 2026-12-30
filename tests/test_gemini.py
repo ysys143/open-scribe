@@ -791,14 +791,17 @@ class DiarizationChoiceTests(Case):
 
     def test_built_in_speakers_are_a_separate_paid_result(self):
         api=self.mock(Api());self.local()
-        self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}});self.run_request(FILE,api)
+        # Over 15 minutes, and in responses stored by earlier versions, there are no Gemini labels to show.
+        with patch.object(gemini,'asks_labels',return_value=False):
+            self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}})
+        self.run_request(FILE,api)
         self.assertEqual(self.creates(api),2)
 
     def test_failed_local_step_keeps_the_paid_transcript(self):
         api=self.mock(Api());self.local(found=[RuntimeError('worker died'),self.TURNS])
         with self.assertRaisesRegex(ASRResponseError,'worker died.*transcript is saved'):
-            self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}})
-        self.assertIn('화자 2',self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}}))
+            self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}},duration=3600)
+        self.assertIn('화자 2',self.run_request(FILE,api,{'provider_options':{'gemini':{'diarizer':'local'}}},duration=3600))
         self.assertEqual(self.creates(api),1)
 
     def test_all_channels_used_is_reported(self):
