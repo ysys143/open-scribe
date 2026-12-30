@@ -54,6 +54,52 @@ bash scripts/install.sh --venv /path/to/venv
 기본 설치 대상은 `~/.local/lib/open-scribe`, 명령은 `~/.local/bin/scribe`, `scr`, `openscribe`입니다.
 `OPEN_SCRIBE_HOME`, `OPEN_SCRIBE_BIN_DIR`로 다른 경로를 선택할 수 있습니다.
 
+## 로컬 엔진 (Apple Silicon)
+
+음성을 밖으로 보내지 않고 이 컴퓨터에서 전사하고 화자를 분리합니다. 기본 설치에는 포함되지 않으며, 쓸 엔진만 따로 준비합니다.
+
+| `--engine` | 준비 명령 | 언어 | `--language` |
+| --- | --- | --- | --- |
+| `local/whisper-large-v3-turbo` | `scr local setup whisper-large-v3-turbo` | Whisper 지원 언어 | 생략하면 자동 감지 |
+| `local/tinyasr` | `scr local setup tinyasr --language ko --language en` | 언어팩 38종(설치한 것만) | 생략하면 자동 감지 |
+| `local/apple-speech` | `scr local setup apple-speech --language ko --language en` | de en es fr it ja ko pt yue zh | 필수 |
+| `local/cohere-transcribe-2` | `scr local setup cohere-transcribe-2` | ar de el en es fr it ja ko nl pl pt vi zh | 필수 |
+| `local/cohere-transcribe-2-nano` | `scr local setup cohere-transcribe-2-nano` | 위와 같음 | 필수 |
+
+```sh
+scr local setup diarize          # 화자 분리만(Nemotron 3 Diarization, 0.2 GB). ASR 모델은 받지 않습니다
+scr local status                 # 준비 상태와 저장 위치
+scr meeting.m4a --engine local/whisper-large-v3-turbo --language ko
+```
+
+- 화자 분리는 기본으로 켜집니다. `scr local setup diarize`를 하지 않았다면 `stages.asr.options.diarize`를 `false`로 두세요.
+- `settings.json`에서는 `stages.asr.model`에 같은 이름을 적고 `provider`는 `auto`(또는 `local`)로 둡니다.
+- 필요한 도구: `uv`, `ffmpeg`, TinyASR은 `git`·`cargo`, Apple Speech는 macOS 26과 `swiftc`.
+- 설치와 다운로드는 `local setup`에서만 합니다. 전사 중에는 오프라인으로 실행하고, 준비가 안 되었거나 지원하지 않는 언어면
+  필요한 명령을 알리고 멈춥니다. 다른(유료) 엔진으로 넘어가지 않습니다. 요약·번역 설정은 전과 같이 동작하므로
+  내용을 밖으로 보내지 않으려면 `--no-summary --no-translate`를 함께 쓰세요.
+- 저장 위치는 `<paths.data>/local`이며 `OPEN_SCRIBE_LOCAL_HOME`으로 바꿉니다. 지우면 설치가 모두 사라집니다.
+### 화자 분리와 `[겹침]`
+
+- 기본은 Nemotron 3 Diarization(OpenMDW-1.1)입니다. **화자가 8명을 넘으면 오류 없이 섞입니다.** 8채널이 모두 쓰이면
+  경고하고 작업에 확인 필요 항목을 남깁니다.
+- 9명 이상이거나 화자 수를 지정하려면 pyannote community-1을 씁니다.
+  `scr local setup diarize-community-1`은 게이트 모델이라 약관 동의 뒤 `HF_TOKEN`이 필요합니다
+  (이미 받은 디렉터리가 있으면 `--from`). `settings.json`:
+
+  ```json
+  "provider_options": {"local": {"diarizer": "community-1", "num_speakers": 12}}
+  ```
+
+  같은 자리에서 `min_speakers`, `max_speakers`, `device`, `segmentation_step`, `segmentation_batch_size`,
+  `embedding_batch_size`, `overlap_min_seconds`, `overlap_merge_gap`을 바꿀 수 있습니다.
+- 두 명 이상이 동시에 말한 지점에는 `[겹침]`을 넣습니다. 겹친 말은 보통 한 사람 것만 전사되므로 빠진 말이 있을 수
+  있다는 표시입니다(측정에서 겹침 안의 단어는 48~72%, 밖은 12~34%가 누락·치환). 0.5초 미만 겹침은 표시하지 않고,
+  전사된 단어가 없는 겹침도 시각에 맞춰 표시합니다. 구간과 화자는 `<제목>_diarization.json`의 `overlaps`에
+  저장합니다. 로컬 diarizer를 쓰지 않는 엔진의 출력은 바뀌지 않습니다.
+
+측정 방법과 수치, 기본값의 근거는 [docs/local-engines.md](docs/local-engines.md)에 있습니다.
+
 ## 내부 구조
 
 ```text
