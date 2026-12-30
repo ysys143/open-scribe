@@ -196,6 +196,27 @@ TinyASR은 모델이 언어 하나만 받으므로 처음·중간·끝 1분씩�
 `overlaps`, `speaker_limit_reached`를 `adapters.assemble`에 넘기면 화자와 `[겹침]`이 같은 배치로 들어갑니다. 설치는 `scr local setup diarize`
 (ASR 모델 없음)입니다.
 
+## 화자 분리의 보호 장치
+
+화자 분리 작업 프로세스(community-1, Nemotron 3)에만 적용합니다. 기준값과 근거는 `src/core/speech/local/guard.py`에
+모여 있습니다. 전사(ASR) 작업 프로세스에는 적용하지 않습니다.
+
+| 시점 | 조건 |
+| --- | --- |
+| 시작 전 | 로컬 저장 위치의 잠금(`diarize.lock`, flock). 다른 분리를 최대 900초 기다립니다 |
+| 시작 전 | `kern.memorystatus_vm_pressure_level`이 1(정상) |
+| 시작 전 | 사용 가능 메모리(`kern.memorystatus_level` x `hw.memsize`)가 추정 사용량 + 1 GB 이상 |
+| 실행 중 | 압박 4(critical)가 3초 간격 3번 이어지면 중단 |
+| 실행 중 | community-1: `torch.mps.set_per_process_memory_fraction`으로 추정 사용량 + 2 GB 한도 |
+| 실행 중 | 전과 같은 시간 한도, nice 10 |
+
+추정 사용량은 측정한 두 점(28~36분, 2시간 8분)을 잇는 직선입니다. community-1은 2.6과 4.3 GB, Nemotron 3는 2.0과
+3.5 GB였습니다. 보호 장치를 넣고 PCM 사본을 줄인 뒤의 사용량은 다시 재지 않았습니다. MLX의 `set_memory_limit`은
+넘겨도 swap이 남아 있으면 실패하지 않는 지침이라 Nemotron 작업에는 한도를 두지 않았습니다.
+
+hosted 엔진(Soniox, Daglo, Gemini)은 여기서 실패하면 저장한 서비스 화자 표시를 씁니다([README](../README.md)).
+`local/*` 엔진은 서비스 표시가 없으므로 전사를 남기고 오류를 냅니다.
+
 ## 작업 프로세스 종료
 
 전사·화자 분리 작업 프로세스는 `scr`가 SIGTERM이나 SIGHUP을 받으면 함께 종료합니다. 신호 처리기는 주 스레드에서만

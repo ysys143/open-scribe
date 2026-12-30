@@ -18,7 +18,7 @@ scr "/path/to/meeting.m4a" --engine daglo/stt-async   # 화자 분리(한국어 
 `--no-stream`은 전사 본문 출력을 끕니다. 요약은 기본 활성화이며 `--no-summary`로 끕니다.
 
 - ASR 기본: `soniox/stt-async-v6`(`SONIOX_API_KEY` 필요, 최대 300분, 화자 분리 포함). 화자 표시는 사람이 많은 회의에서 자주 틀립니다
-  (33명 회의에서 8명만 구분). 그런 녹음에는 `--engine daglo/stt-async` 등을 고르세요. 측정값은
+  (33명 회의에서 8명만 구분). 그런 녹음에는 [화자를 이 컴퓨터에서 나누거나](#soniox-daglo-gemini의-화자를-이-컴퓨터에서-나누기) `--engine daglo/stt-async` 등을 고르세요. 측정값은
   [비용과 오류율 비교](docs/research/2026-12/asr-pareto.md)에 있습니다. OpenAI를 쓰려면 `--engine openai/gpt-transcribe`(화자 분리 없음)
 - 텍스트 기본: `openai/gpt-6-luna`, 같은 모델의 native 키가 있으면 직접 연결
 - 다른 ASR 모델과 기존 엔진: `scribe --help`
@@ -223,6 +223,44 @@ Soniox가 거절한 삭제(처리 중인 전사)는 다음 Soniox 실행에서 �
 Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄로 붙습니다. 저장된 전사에 그 언어의 번역이 없는데
 `--translate-to`를 주면 다시 전사합니다(유료). `--translate`(LLM 번역 파일)와는 별개라 둘을 함께 쓸 필요는 없습니다.
 
+### Soniox, Daglo, Gemini의 화자를 이 컴퓨터에서 나누기
+
+글은 서비스가 전사하고 화자만 이 컴퓨터에서 나눕니다. `scr local setup diarize`로 준비한 뒤 `settings.json`에 적습니다.
+기본값은 서비스의 표시(`"builtin"`)입니다.
+
+```json
+{"stages": {"asr": {"options": {"provider_options": {"soniox": {"diarizer": "local"}}}}}}
+```
+
+`soniox` 자리에 `daglo`, `gemini`도 씁니다. 분리기(community-1 또는 `nemotron-3`)와 그 설정은 `provider_options.local`에서
+고릅니다. 33명이 발언한 2시간 8분 회의에서 Soniox 자체 표시는 8명만 구분했고, Soniox의 글에 community-1을 붙이면
+단어 화자 오류가 3.7%였습니다([측정 문서](docs/research/2026-12/long-korean-meeting-comparison.md)).
+
+- Soniox와 Daglo에는 로컬을 골라도 서비스 화자 표시를 같은 요청에서 받아 저장합니다(가격 같음). 끝난 작업을
+  로컬로 바꾸거나 되돌려도 저장한 응답을 쓰며 다시 보내지 않습니다.
+- **이 컴퓨터에서 나눌 수 없으면 실패하지 않고 저장한 서비스 표시를 씁니다.** 대상은 메모리 부족, 메모리 압박,
+  GPU 한도 초과, 작업 프로세스 오류·시간 초과, 앞선 분리를 기다리는 시간(900초) 초과입니다. 왜 나누지 못했는지,
+  표시가 서비스의 것이라는 점을 출력하고 `<제목>_asr_status.json`에 남깁니다.
+- 그 뒤 같은 명령을 다시 실행하면 로컬 분리만 다시 시도합니다. 또 안 되면 저장한 파일을 그대로 둡니다. 서비스 표시를
+  그대로 쓰려면 `diarizer`를 `"builtin"`으로 둡니다.
+- Ctrl-C와 SIGTERM은 중단이며 다시 실행하면 이어집니다. 잘못된 설정과 설치하지 않은 분리기는 보내기 전에 거절합니다.
+- 저장한 서비스 표시가 없으면(로컬을 고른 Gemini 요청, 15분을 넘는 Gemini 녹음, 이전 버전이 화자 없이 받은 Daglo
+  응답, `local/*` 엔진) 전사를 남기고 화자 단계의 오류를 알립니다. Gemini는 `builtin`으로 이미 받은 표시가 있을 때만
+  그것을 씁니다.
+- YouTube 입력은 성공한 뒤 임시 음성을 지웁니다. 나중에 로컬로 바꿨을 때 다시 내려받은 파일이 다르면 저장한 응답을
+  찾지 못하며, 보내지 않고 `--force`를 안내합니다.
+
+### 로컬 화자 분리의 메모리
+
+측정한 최대 사용량은 community-1이 28~36분 녹음 2.6 GB, 2시간 8분 녹음 4.3 GB이고, Nemotron 3는 2.0 GB와 3.5 GB입니다
+(아래 보호 장치를 넣기 전 측정).
+
+- 한 번에 하나만 실행합니다(`--parallel`, 여러 터미널 포함). 낮은 우선순위(nice 10)로 돌립니다.
+- macOS에서는 시작 전에 메모리 압박이 정상이고, 사용 가능 메모리가 녹음 길이로 추정한 사용량 + 1 GB 이상이어야
+  합니다. 실행 중 압박이 `critical`로 이어지면 중단합니다. 사용 중인 swap 양은 보지 않으며, 수치를 읽을 수 없으면
+  그대로 진행합니다.
+- community-1의 GPU(MPS) 할당에는 추정 사용량 + 2 GB의 한도를 둡니다. 넘으면 swap으로 가지 않고 작업이 실패합니다.
+
 ### Daglo
 
 `daglo/stt-async`는 Daglo 비동기 API로 전체 파일(최대 4시간, 2 GB)을 전사하고 화자를 분리합니다.
@@ -236,8 +274,9 @@ Soniox가 전사와 함께 번역하며, 문단마다 원문 아래에 `→` 줄
 - 언어: `--language` 또는 `stages.asr.options.language`(두 글자). 지정하지 않으면 `ko-KR`을 보냅니다. 영어 녹음은
   `--language en`을 주세요. 지원: ko, en, ja, zh, de, fr, es, it, nl, sv, hi, ru, vi, th, id, fa, cs.
 - 화자: 기본으로 켭니다. `stages.asr.options.diarize: false`로 끄거나, `provider_options.daglo.diarizer: "local"`로
-  이 기기에서 나눕니다(`scr local setup diarize` 필요). Daglo 화자를 받은 녹음은 끔·로컬로 바꿔도 다시 보내지
-  않습니다. 화자 없이 받은 녹음에 Daglo 화자를 받으려면 `--force`로 다시 보냅니다(과금).
+  이 기기에서 나눕니다(`scr local setup diarize` 필요). 로컬을 골라도 Daglo 화자는 같은 요청에서 받아 둡니다. Daglo
+  화자를 받은 녹음은 끔·로컬로 바꿔도 다시 보내지 않습니다. 화자 없이 받은 녹음(`diarize` 끔, 이전 버전의 로컬)에
+  Daglo 화자를 받으려면 `--force`로 다시 보냅니다(과금).
 - 지원하지 않는 파일 형식은 FLAC으로 바꿔 보냅니다.
 - 중간에 끊기면 같은 명령이 같은 요청(rid)을 이어받습니다. 올리기 결과를 알 수 없으면 다시 보내지 않으며,
   과금됐을 수 있다고 알립니다. 버리고 다시 보내려면 `--discard-pending`을 씁니다(저장된 결과가 있으면 `--force`도 함께).
@@ -264,7 +303,8 @@ scr meeting.m4a --engine google/gemini-4-live-translate --translate-to ko
 - 15분을 넘는 녹음은 **화자 없이** 전사하고 경고를 냅니다. 이 사실은 작업 기록에 남아 다시 실행하거나 `scr repair`를 해도
   알려 주며, 이 때문에 작업이 `partial`이 되지는 않습니다. `diarize`를 `true`로 직접 지정했다면 화자를 빼는 대신 보내기 전에 멈춥니다.
 - 긴 녹음에도 화자가 필요하면 `stages.asr.options.provider_options.gemini.diarizer`를 `"local"`로 두거나(기본 `"builtin"`,
-  `scr local setup diarize` 필요) Soniox를 씁니다. 같은 명령을 다시 실행하면 저장한 전사 응답을 쓰고 화자 분리만 합니다.
+  `scr local setup diarize` 필요) Soniox를 씁니다. 15분 이하에서 Gemini에 라벨을 요청하는 것이 가격이나 글을 바꾸는지
+  문서에 없으므로, 로컬을 고른 요청에는 라벨을 요청하지 않습니다. 같은 명령을 다시 실행하면 저장한 전사 응답을 쓰고 화자 분리만 합니다.
   응답의 단어 주석이 본문과 맞지 않는 부분은 `화자 ?`로 표시합니다.
 - 화자 설정을 바꿀 때의 과금: 로컬 화자 분리기를 바꾸거나, `diarize`를 끄거나, Gemini 라벨에서 로컬로 바꾸는 것은
   저장한 응답을 다시 씁니다. 반대로 Gemini 라벨 없이 전사한 녹음(로컬, `diarize` 끔)에 Gemini 라벨을 받으려면 새 요청이
